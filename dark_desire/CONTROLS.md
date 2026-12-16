@@ -21,4 +21,4 @@
 ## World & Menus
 - **E**: Interact (Speak/Bond with heroines, Enter Portals, Open Chests, Rest at Healing Shrines, Use Crimson Forge)
 - **Tab**: Open Character / Inventory / Equipment / Skill Tree / Quest Journal / World Map / Affinity Menu
-- **Escape**: Pause Menu (Save, Settings, Return to Hub, Main Menu)
+- **Escape**: Pause Menu (Resume, Save Slots 1-3, Load Slots, Return to Hub, Settings, Main Menu)

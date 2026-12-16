@@ -50,14 +50,32 @@ func _build_3d_backdrop() -> void:
 
 	var light := DirectionalLight3D.new()
 	light.rotation_degrees = Vector3(-35, 35, 0)
-	light.light_energy = 1.6
-	light.light_color = Color(1.0, 0.72, 0.80)
+	light.light_energy = 1.65
+	light.light_color = Color(1.0, 0.80, 0.86)
 	vp.add_child(light)
 
+	var rim := DirectionalLight3D.new()
+	rim.rotation_degrees = Vector3(-20, -145, 0)
+	rim.light_energy = 1.35
+	rim.light_color = Color(0.95, 0.25, 0.55)
+	vp.add_child(rim)
+
+	var fill := OmniLight3D.new()
+	fill.position = Vector3(-0.6, 1.5, 1.6)
+	fill.omni_range = 6.0
+	fill.light_energy = 0.85
+	fill.light_color = Color(0.85, 0.55, 0.95)
+	vp.add_child(fill)
+
 	var cam := Camera3D.new()
-	cam.position = Vector3(-0.7, 1.35, 2.65)
+	cam.position = Vector3(-0.7, 1.32, 2.75)
 	vp.add_child(cam)
-	cam.look_at(Vector3(0.25, 1.05, 0.0))
+	cam.look_at(Vector3(0.32, 0.96, 0.0))
+
+	if ResourceLoader.exists("res://assets/environments/pedestal_stage.glb"):
+		var ped := (load("res://assets/environments/pedestal_stage.glb") as PackedScene).instantiate()
+		ped.position = Vector3(0.45, 0.0, 0.0)
+		vp.add_child(ped)
 
 	preview_pivot = Node3D.new()
 	preview_pivot.position = Vector3(0.45, 0.0, 0.0)

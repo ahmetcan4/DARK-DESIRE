@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """
-DARK DESIRE — Procedural Rigged GLTF 2.0 (.glb) Generator
-Generates distinct skinned skeletal 3D anime character models, enemies, bosses,
-weapons, and environment props with embedded skeletal animations.
-Original assets generated directly for DARK DESIRE.
+DARK DESIRE — Enhanced Sculpted Rigged GLTF 2.0 (.glb) Generator
+Upgrades anime heroine silhouettes, layered faces/hair/couture outfits,
+distinctive sculpted boss/enemy forms, ornate weapons, and architectural props.
 """
 
 import json
@@ -12,10 +11,6 @@ import os
 import struct
 
 OUT_ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets")
-
-
-def v_add(a, b):
-    return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
 
 
 def v_sub(a, b):
@@ -49,7 +44,6 @@ def quat_from_euler(rx, ry, rz):
 
 
 def mat4_translate(x, y, z):
-    # Column-major 4x4 for glTF
     return [
         1.0, 0.0, 0.0, 0.0,
         0.0, 1.0, 0.0, 0.0,
@@ -72,7 +66,7 @@ class MeshBuilder:
             "weights": weights,
         })
 
-    def add_tapered_limb(self, mat_idx, p0, p1, r0x, r0z, r1x, r1z, segs=10, rings=4, j0=0, j1=0, twist_bias=0.0):
+    def add_tapered_limb(self, mat_idx, p0, p1, r0x, r0z, r1x, r1z, segs=14, rings=6, j0=0, j1=0, bulge=0.0):
         pos, nrm, idx, jnt, wgt = [], [], [], [], []
         axis = v_sub(p1, p0)
         length = math.sqrt(axis[0] ** 2 + axis[1] ** 2 + axis[2] ** 2)
@@ -86,12 +80,8 @@ class MeshBuilder:
             cx = p0[0] + axis[0] * t
             cy = p0[1] + axis[1] * t
             cz = p0[2] + axis[2] * t
-            rx = r0x + (r1x - r0x) * t
-            rz = r0z + (r1z - r0z) * t
-            # Subtle organic contour bulge
-            bulge = 1.0 + twist_bias * math.sin(t * math.pi)
-            rx *= bulge
-            rz *= bulge
+            rx = (r0x + (r1x - r0x) * t) * (1.0 + bulge * math.sin(t * math.pi))
+            rz = (r0z + (r1z - r0z) * t) * (1.0 + bulge * math.sin(t * math.pi))
             w1 = t
             w0 = 1.0 - t
             for s in range(segs):
@@ -114,7 +104,6 @@ class MeshBuilder:
                 d = (r + 1) * segs + sn
                 idx.extend([a, c, b, b, c, d])
 
-        # Caps
         c_bot = len(pos)
         pos.append(p0)
         nrm.append((-up[0], -up[1], -up[2]))
@@ -136,18 +125,30 @@ class MeshBuilder:
 
         self.add_prim(mat_idx, pos, nrm, idx, jnt, wgt)
 
-    def add_ellipsoid(self, mat_idx, center, radii, segs=12, rings=8, j=0):
+    def add_ellipsoid(self, mat_idx, center, radii, segs=16, rings=10, j=0, rot=(0.0, 0.0, 0.0)):
         pos, nrm, idx, jnt, wgt = [], [], [], [], []
         rx, ry, rz = radii
+        cx_r, sx_r = math.cos(rot[0]), math.sin(rot[0])
+        cy_r, sy_r = math.cos(rot[1]), math.sin(rot[1])
         for r in range(rings + 1):
             phi = math.pi * r / float(rings)
             sp, cp = math.sin(phi), math.cos(phi)
             for s in range(segs):
                 theta = 2.0 * math.pi * s / float(segs)
                 ct, st = math.cos(theta), math.sin(theta)
-                nx, ny, nz = sp * ct, cp, sp * st
-                pos.append((center[0] + rx * nx, center[1] + ry * ny, center[2] + rz * nz))
-                nrm.append(v_norm((nx / max(rx, 1e-4), ny / max(ry, 1e-4), nz / max(rz, 1e-4))))
+                lx, ly, lz = rx * sp * ct, ry * cp, rz * sp * st
+                # Rotate X then Y
+                ly1 = ly * cx_r - lz * sx_r
+                lz1 = ly * sx_r + lz * cx_r
+                lx2 = lx * cy_r + lz1 * sy_r
+                lz2 = -lx * sy_r + lz1 * cy_r
+                pos.append((center[0] + lx2, center[1] + ly1, center[2] + lz2))
+                nx, ny, nz = sp * ct / max(rx, 1e-4), cp / max(ry, 1e-4), sp * st / max(rz, 1e-4)
+                ny1 = ny * cx_r - nz * sx_r
+                nz1 = ny * sx_r + nz * cx_r
+                nx2 = nx * cy_r + nz1 * sy_r
+                nz2 = -nx * sy_r + nz1 * cy_r
+                nrm.append(v_norm((nx2, ny1, nz2)))
                 jnt.append((j, 0, 0, 0))
                 wgt.append((1.0, 0.0, 0.0, 0.0))
         for r in range(rings):
@@ -183,10 +184,8 @@ class MeshBuilder:
         self.add_prim(mat_idx, pos, nrm, idx, jnt, wgt)
 
     def add_cone_blade(self, mat_idx, p0, p1, w0, d0, w1, d1, j=0):
-        # 4-sided diamond profile blade/horn/spike
         pos, nrm, idx, jnt, wgt = [], [], [], [], []
-        rings = [(p0, w0, d0), (p1, w1, d1)]
-        for pt, rw, rd in rings:
+        for pt, rw, rd in [(p0, w0, d0), (p1, w1, d1)]:
             pts = [
                 (pt[0] + rw, pt[1], pt[2]),
                 (pt[0], pt[1], pt[2] + rd),
@@ -204,12 +203,40 @@ class MeshBuilder:
             idx.extend([s, s + 4, sn, sn, s + 4, sn + 4])
         self.add_prim(mat_idx, pos, nrm, idx, jnt, wgt)
 
+    def add_torus(self, mat_idx, center, major_r, minor_r, segs=18, rings=8, j=0, tilt_x=0.0):
+        pos, nrm, idx, jnt, wgt = [], [], [], [], []
+        cx_t, sx_t = math.cos(tilt_x), math.sin(tilt_x)
+        for i in range(segs):
+            u = 2.0 * math.pi * i / segs
+            cu, su = math.cos(u), math.sin(u)
+            for k in range(rings):
+                v = 2.0 * math.pi * k / rings
+                cv, sv = math.cos(v), math.sin(v)
+                lx = (major_r + minor_r * cv) * cu
+                ly = minor_r * sv
+                lz = (major_r + minor_r * cv) * su
+                ly1 = ly * cx_t - lz * sx_t
+                lz1 = ly * sx_t + lz * cx_t
+                pos.append((center[0] + lx, center[1] + ly1, center[2] + lz1))
+                nx, ny, nz = cv * cu, sv, cv * su
+                ny1 = ny * cx_t - nz * sx_t
+                nz1 = ny * sx_t + nz * cx_t
+                nrm.append(v_norm((nx, ny1, nz1)))
+                jnt.append((j, 0, 0, 0))
+                wgt.append((1.0, 0.0, 0.0, 0.0))
+        for i in range(segs):
+            inext = (i + 1) % segs
+            for k in range(rings):
+                knext = (k + 1) % rings
+                a = i * rings + k
+                b = inext * rings + k
+                c = i * rings + knext
+                d = inext * rings + knext
+                idx.extend([a, b, c, b, d, c])
+        self.add_prim(mat_idx, pos, nrm, idx, jnt, wgt)
+
 
 def build_glb(filepath, materials, joints, mesh_builder, animations=None):
-    """
-    Writes a valid GLTF 2.0 binary (.glb) file with optional skinning and skeletal animations.
-    joints: list of dicts {name, parent, pos} in bind pose (world positions for IBM, local derived).
-    """
     bin_buf = bytearray()
     buffer_views = []
     accessors = []
@@ -227,12 +254,7 @@ def build_glb(filepath, materials, joints, mesh_builder, animations=None):
         return bv_idx
 
     def add_accessor(bv_idx, comp_type, count, acc_type, min_v=None, max_v=None):
-        acc = {
-            "bufferView": bv_idx,
-            "componentType": comp_type,
-            "count": count,
-            "type": acc_type,
-        }
+        acc = {"bufferView": bv_idx, "componentType": comp_type, "count": count, "type": acc_type}
         if min_v is not None:
             acc["min"] = min_v
         if max_v is not None:
@@ -241,7 +263,6 @@ def build_glb(filepath, materials, joints, mesh_builder, animations=None):
         accessors.append(acc)
         return idx
 
-    # Build glTF materials
     gltf_mats = []
     for m in materials:
         mat = {
@@ -257,7 +278,6 @@ def build_glb(filepath, materials, joints, mesh_builder, animations=None):
             mat["emissiveFactor"] = m["emissive"]
         gltf_mats.append(mat)
 
-    # Build mesh primitives
     gltf_prims = []
     has_skin = len(joints) > 0
     for prim in mesh_builder.primitives:
@@ -274,36 +294,23 @@ def build_glb(filepath, materials, joints, mesh_builder, animations=None):
         nrm_bytes = b"".join(struct.pack("<3f", *n) for n in nrm_list)
         idx_bytes = b"".join(struct.pack("<I", i) for i in idx_list)
 
-        bv_pos = push_bytes(pos_bytes, 34962)
-        bv_nrm = push_bytes(nrm_bytes, 34962)
-        bv_idx = push_bytes(idx_bytes, 34963)
-
-        acc_pos = add_accessor(bv_pos, 5126, len(pos_list), "VEC3", min_p, max_p)
-        acc_nrm = add_accessor(bv_nrm, 5126, len(nrm_list), "VEC3")
-        acc_idx = add_accessor(bv_idx, 5125, len(idx_list), "SCALAR")
+        acc_pos = add_accessor(push_bytes(pos_bytes, 34962), 5126, len(pos_list), "VEC3", min_p, max_p)
+        acc_nrm = add_accessor(push_bytes(nrm_bytes, 34962), 5126, len(nrm_list), "VEC3")
+        acc_idx = add_accessor(push_bytes(idx_bytes, 34963), 5125, len(idx_list), "SCALAR")
 
         attrs = {"POSITION": acc_pos, "NORMAL": acc_nrm}
         if has_skin:
             jnt_bytes = b"".join(struct.pack("<4H", *j) for j in jnt_list)
             wgt_bytes = b"".join(struct.pack("<4f", *w) for w in wgt_list)
-            bv_jnt = push_bytes(jnt_bytes, 34962)
-            bv_wgt = push_bytes(wgt_bytes, 34962)
-            attrs["JOINTS_0"] = add_accessor(bv_jnt, 5123, len(jnt_list), "VEC4")
-            attrs["WEIGHTS_0"] = add_accessor(bv_wgt, 5126, len(wgt_list), "VEC4")
+            attrs["JOINTS_0"] = add_accessor(push_bytes(jnt_bytes, 34962), 5123, len(jnt_list), "VEC4")
+            attrs["WEIGHTS_0"] = add_accessor(push_bytes(wgt_bytes, 34962), 5126, len(wgt_list), "VEC4")
 
-        gltf_prims.append({
-            "attributes": attrs,
-            "indices": acc_idx,
-            "material": prim["mat"],
-        })
+        gltf_prims.append({"attributes": attrs, "indices": acc_idx, "material": prim["mat"]})
 
     nodes = []
-    # Node 0: Root armature/character container
     root_children = []
     joint_node_indices = []
-
     if has_skin:
-        # Create joint nodes starting at index 1
         for i, j in enumerate(joints):
             parent = j["parent"]
             if parent == -1:
@@ -311,21 +318,15 @@ def build_glb(filepath, materials, joints, mesh_builder, animations=None):
                 root_children.append(1 + i)
             else:
                 p_pos = joints[parent]["pos"]
-                local_t = (
-                    j["pos"][0] - p_pos[0],
-                    j["pos"][1] - p_pos[1],
-                    j["pos"][2] - p_pos[2],
-                )
-            node = {
+                local_t = (j["pos"][0] - p_pos[0], j["pos"][1] - p_pos[1], j["pos"][2] - p_pos[2])
+            nodes.append({
                 "name": j["name"],
                 "translation": [float(local_t[0]), float(local_t[1]), float(local_t[2])],
                 "rotation": [0.0, 0.0, 0.0, 1.0],
                 "children": [],
-            }
-            nodes.append(node)
+            })
             joint_node_indices.append(1 + i)
 
-        # Wire parent->children
         for i, j in enumerate(joints):
             if j["parent"] != -1:
                 nodes[j["parent"]]["children"].append(1 + i)
@@ -335,60 +336,39 @@ def build_glb(filepath, materials, joints, mesh_builder, animations=None):
 
         mesh_node_idx = 1 + len(joints)
         root_children.append(mesh_node_idx)
-        root_node = {"name": "Root", "children": root_children}
-        nodes.insert(0, root_node)
-
-        # Mesh node
+        nodes.insert(0, {"name": "Root", "children": root_children})
         nodes.append({"name": "CharacterMesh", "mesh": 0, "skin": 0})
 
-        # Inverse bind matrices
         ibm_bytes = b""
         for j in joints:
-            m = mat4_translate(-j["pos"][0], -j["pos"][1], -j["pos"][2])
-            ibm_bytes += struct.pack("<16f", *m)
-        bv_ibm = push_bytes(ibm_bytes)
-        acc_ibm = add_accessor(bv_ibm, 5126, len(joints), "MAT4")
-        skins = [{
-            "inverseBindMatrices": acc_ibm,
-            "joints": joint_node_indices,
-            "skeleton": joint_node_indices[0],
-        }]
+            ibm_bytes += struct.pack("<16f", *mat4_translate(-j["pos"][0], -j["pos"][1], -j["pos"][2]))
+        acc_ibm = add_accessor(push_bytes(ibm_bytes), 5126, len(joints), "MAT4")
+        skins = [{"inverseBindMatrices": acc_ibm, "joints": joint_node_indices, "skeleton": joint_node_indices[0]}]
     else:
         nodes = [{"name": "MeshNode", "mesh": 0}]
         skins = []
 
-    # Animations
     gltf_anims = []
     if animations and has_skin:
         name_to_node = {j["name"]: 1 + i for i, j in enumerate(joints)}
         for anim in animations:
-            samplers = []
-            channels = []
+            samplers, channels = [], []
             for track in anim["tracks"]:
                 target_node = name_to_node.get(track["joint"])
                 if target_node is None:
                     continue
                 times = track["times"]
-                t_bytes = b"".join(struct.pack("<f", t) for t in times)
-                bv_t = push_bytes(t_bytes)
-                acc_t = add_accessor(bv_t, 5126, len(times), "SCALAR", [min(times)], [max(times)])
-
-                path = track.get("path", "rotation")
-                if path == "rotation":
-                    v_bytes = b"".join(struct.pack("<4f", *v) for v in track["values"])
-                    acc_v = add_accessor(push_bytes(v_bytes), 5126, len(times), "VEC4")
-                else:
-                    v_bytes = b"".join(struct.pack("<3f", *v) for v in track["values"])
-                    acc_v = add_accessor(push_bytes(v_bytes), 5126, len(times), "VEC3")
-
+                acc_t = add_accessor(push_bytes(b"".join(struct.pack("<f", t) for t in times)), 5126, len(times), "SCALAR", [min(times)], [max(times)])
+                v_bytes = b"".join(struct.pack("<4f", *v) for v in track["values"])
+                acc_v = add_accessor(push_bytes(v_bytes), 5126, len(times), "VEC4")
                 s_idx = len(samplers)
                 samplers.append({"input": acc_t, "interpolation": "LINEAR", "output": acc_v})
-                channels.append({"sampler": s_idx, "target": {"node": target_node, "path": path}})
+                channels.append({"sampler": s_idx, "target": {"node": target_node, "path": "rotation"}})
             if channels:
                 gltf_anims.append({"name": anim["name"], "samplers": samplers, "channels": channels})
 
     gltf = {
-        "asset": {"version": "2.0", "generator": "DARK_DESIRE_AssetGen_1.0"},
+        "asset": {"version": "2.0", "generator": "DARK_DESIRE_AssetGen_2.0"},
         "scene": 0,
         "scenes": [{"nodes": [0]}],
         "nodes": nodes,
@@ -419,23 +399,22 @@ def build_glb(filepath, materials, joints, mesh_builder, animations=None):
         f.write(header + json_chunk + bin_chunk)
 
 
-# Standard 15-bone Anime Humanoid Skeleton
 HUMANOID_JOINTS = [
     {"name": "Hips", "parent": -1, "pos": (0.0, 0.96, 0.0)},          # 0
     {"name": "Spine", "parent": 0, "pos": (0.0, 1.12, 0.0)},          # 1
     {"name": "Chest", "parent": 1, "pos": (0.0, 1.32, 0.0)},          # 2
     {"name": "Neck", "parent": 2, "pos": (0.0, 1.48, 0.0)},           # 3
     {"name": "Head", "parent": 3, "pos": (0.0, 1.60, 0.0)},           # 4
-    {"name": "UpperArm_L", "parent": 2, "pos": (0.19, 1.41, 0.0)},    # 5
-    {"name": "Forearm_L", "parent": 5, "pos": (0.36, 1.24, 0.0)},     # 6
-    {"name": "Hand_L", "parent": 6, "pos": (0.48, 1.06, 0.04)},       # 7
-    {"name": "UpperArm_R", "parent": 2, "pos": (-0.19, 1.41, 0.0)},   # 8
-    {"name": "Forearm_R", "parent": 8, "pos": (-0.36, 1.24, 0.0)},    # 9
-    {"name": "Hand_R", "parent": 9, "pos": (-0.48, 1.06, 0.04)},      # 10
-    {"name": "Thigh_L", "parent": 0, "pos": (0.10, 0.92, 0.0)},       # 11
-    {"name": "Calf_L", "parent": 11, "pos": (0.10, 0.50, 0.0)},       # 12
-    {"name": "Thigh_R", "parent": 0, "pos": (-0.10, 0.92, 0.0)},      # 13
-    {"name": "Calf_R", "parent": 13, "pos": (-0.10, 0.50, 0.0)},      # 14
+    {"name": "UpperArm_L", "parent": 2, "pos": (0.17, 1.41, 0.0)},    # 5
+    {"name": "Forearm_L", "parent": 5, "pos": (0.32, 1.24, 0.0)},     # 6
+    {"name": "Hand_L", "parent": 6, "pos": (0.42, 1.06, 0.04)},       # 7
+    {"name": "UpperArm_R", "parent": 2, "pos": (-0.17, 1.41, 0.0)},   # 8
+    {"name": "Forearm_R", "parent": 8, "pos": (-0.32, 1.24, 0.0)},    # 9
+    {"name": "Hand_R", "parent": 9, "pos": (-0.42, 1.06, 0.04)},      # 10
+    {"name": "Thigh_L", "parent": 0, "pos": (0.095, 0.92, 0.0)},      # 11
+    {"name": "Calf_L", "parent": 11, "pos": (0.095, 0.50, 0.0)},      # 12
+    {"name": "Thigh_R", "parent": 0, "pos": (-0.095, 0.92, 0.0)},     # 13
+    {"name": "Calf_R", "parent": 13, "pos": (-0.095, 0.50, 0.0)},     # 14
     {"name": "HairTail", "parent": 4, "pos": (0.0, 1.64, -0.10)},     # 15
 ]
 
@@ -450,351 +429,395 @@ def make_anim(name, dur, joint_keyframes):
 
 
 def build_humanoid_animations():
-    anims = []
-    # Idle: breathing + subtle hair sway + ready stance
-    anims.append(make_anim("Idle", 1.8, {
-        "Chest": [(0.0, (0.03, 0, 0)), (0.5, (0.07, 0, 0)), (1.0, (0.03, 0, 0))],
-        "UpperArm_R": [(0.0, (0.1, 0, -0.22)), (0.5, (0.15, 0, -0.25)), (1.0, (0.1, 0, -0.22))],
-        "UpperArm_L": [(0.0, (0.1, 0, 0.22)), (0.5, (0.15, 0, 0.25)), (1.0, (0.1, 0, 0.22))],
-        "HairTail": [(0.0, (0.1, 0, -0.05)), (0.5, (0.18, 0, 0.05)), (1.0, (0.1, 0, -0.05))],
-    }))
-    # Walk
-    anims.append(make_anim("Walk", 0.9, {
-        "Hips": [(0.0, (0, 0.06, 0)), (0.5, (0, -0.06, 0)), (1.0, (0, 0.06, 0))],
-        "Thigh_L": [(0.0, (-0.45, 0, 0)), (0.5, (0.45, 0, 0)), (1.0, (-0.45, 0, 0))],
-        "Thigh_R": [(0.0, (0.45, 0, 0)), (0.5, (-0.45, 0, 0)), (1.0, (0.45, 0, 0))],
-        "Calf_L": [(0.0, (0.15, 0, 0)), (0.25, (0.55, 0, 0)), (0.5, (0.1, 0, 0)), (1.0, (0.15, 0, 0))],
-        "Calf_R": [(0.0, (0.1, 0, 0)), (0.5, (0.15, 0, 0)), (0.75, (0.55, 0, 0)), (1.0, (0.1, 0, 0))],
-        "UpperArm_L": [(0.0, (0.35, 0, 0.18)), (0.5, (-0.35, 0, 0.18)), (1.0, (0.35, 0, 0.18))],
-        "UpperArm_R": [(0.0, (-0.35, 0, -0.18)), (0.5, (0.35, 0, -0.18)), (1.0, (-0.35, 0, -0.18))],
-        "HairTail": [(0.0, (0.25, 0, -0.08)), (0.5, (0.35, 0, 0.08)), (1.0, (0.25, 0, -0.08))],
-    }))
-    # Run (lean forward, fast stride)
-    anims.append(make_anim("Run", 0.56, {
-        "Spine": [(0.0, (0.24, 0, 0)), (1.0, (0.24, 0, 0))],
-        "Thigh_L": [(0.0, (-0.85, 0, 0)), (0.5, (0.75, 0, 0)), (1.0, (-0.85, 0, 0))],
-        "Thigh_R": [(0.0, (0.75, 0, 0)), (0.5, (-0.85, 0, 0)), (1.0, (0.75, 0, 0))],
-        "Calf_L": [(0.0, (0.2, 0, 0)), (0.25, (0.95, 0, 0)), (0.5, (0.2, 0, 0)), (1.0, (0.2, 0, 0))],
-        "Calf_R": [(0.0, (0.2, 0, 0)), (0.5, (0.2, 0, 0)), (0.75, (0.95, 0, 0)), (1.0, (0.2, 0, 0))],
-        "UpperArm_L": [(0.0, (0.7, 0, 0.2)), (0.5, (-0.7, 0, 0.2)), (1.0, (0.7, 0, 0.2))],
-        "UpperArm_R": [(0.0, (-0.7, 0, -0.2)), (0.5, (0.7, 0, -0.2)), (1.0, (-0.7, 0, -0.2))],
-        "HairTail": [(0.0, (0.6, 0, -0.12)), (0.5, (0.75, 0, 0.12)), (1.0, (0.6, 0, -0.12))],
-    }))
-    # Jump & Fall
-    anims.append(make_anim("Jump", 0.45, {
-        "Spine": [(0.0, (-0.1, 0, 0)), (0.5, (0.1, 0, 0)), (1.0, (0.05, 0, 0))],
-        "Thigh_L": [(0.0, (-0.6, 0, 0)), (1.0, (-0.35, 0, 0))],
-        "Calf_L": [(0.0, (0.9, 0, 0)), (1.0, (0.5, 0, 0))],
-        "UpperArm_L": [(0.0, (-1.1, 0, 0.5)), (1.0, (-0.8, 0, 0.4))],
-        "UpperArm_R": [(0.0, (-1.1, 0, -0.5)), (1.0, (-0.8, 0, -0.4))],
-    }))
-    anims.append(make_anim("Fall", 0.5, {
-        "Thigh_L": [(0.0, (-0.3, 0, 0.1)), (0.5, (-0.4, 0, 0.1)), (1.0, (-0.3, 0, 0.1))],
-        "UpperArm_L": [(0.0, (-0.5, 0, 0.8)), (0.5, (-0.6, 0, 0.9)), (1.0, (-0.5, 0, 0.8))],
-        "UpperArm_R": [(0.0, (-0.5, 0, -0.8)), (0.5, (-0.6, 0, -0.9)), (1.0, (-0.5, 0, -0.8))],
-        "HairTail": [(0.0, (0.95, 0, 0)), (0.5, (1.05, 0, 0.1)), (1.0, (0.95, 0, 0))],
-    }))
-    # Dodge
-    anims.append(make_anim("Dodge", 0.36, {
-        "Spine": [(0.0, (0.55, 0, 0)), (0.5, (0.75, 0, 0)), (1.0, (0.1, 0, 0))],
-        "UpperArm_L": [(0.0, (0.6, 0, 0.3)), (1.0, (0.1, 0, 0.2))],
-        "UpperArm_R": [(0.0, (0.6, 0, -0.3)), (1.0, (0.1, 0, -0.2))],
-        "Thigh_L": [(0.0, (-0.7, 0, 0)), (1.0, (0.0, 0, 0))],
-    }))
-    # Attack1 (Diagonal Right-to-Left Slash)
-    anims.append(make_anim("Attack1", 0.38, {
-        "Spine": [(0.0, (0.1, -0.5, 0)), (0.45, (0.25, 0.65, 0)), (1.0, (0.05, 0, 0))],
-        "UpperArm_R": [(0.0, (-1.2, -0.6, -0.9)), (0.45, (-0.6, 0.9, 0.4)), (1.0, (0.1, 0, -0.22))],
-        "Forearm_R": [(0.0, (-0.8, 0, 0)), (0.45, (-0.2, 0, 0)), (1.0, (-0.3, 0, 0))],
-        "UpperArm_L": [(0.0, (0.3, 0, 0.5)), (0.45, (0.5, 0, 0.7)), (1.0, (0.1, 0, 0.22))],
-    }))
-    # Attack2 (Reverse Sweep)
-    anims.append(make_anim("Attack2", 0.40, {
-        "Spine": [(0.0, (0.15, 0.6, 0)), (0.45, (0.22, -0.75, 0)), (1.0, (0.05, 0, 0))],
-        "UpperArm_R": [(0.0, (-0.4, 1.0, 0.4)), (0.45, (-0.9, -0.9, -0.9)), (1.0, (0.1, 0, -0.22))],
-        "UpperArm_L": [(0.0, (-0.6, 0.5, 0.4)), (0.45, (-0.4, -0.5, 0.6)), (1.0, (0.1, 0, 0.22))],
-    }))
-    # Attack3 (Spinning Crescent Finisher)
-    anims.append(make_anim("Attack3", 0.48, {
-        "Hips": [(0.0, (0, 0, 0)), (0.5, (0, 3.14, 0)), (1.0, (0, 6.28, 0))],
-        "Spine": [(0.0, (0.2, 0, 0)), (0.5, (0.3, 0, 0)), (1.0, (0.05, 0, 0))],
-        "UpperArm_R": [(0.0, (-0.9, 0, -1.2)), (0.5, (-0.9, 0, -1.3)), (1.0, (0.1, 0, -0.22))],
-        "UpperArm_L": [(0.0, (-0.9, 0, 1.2)), (0.5, (-0.9, 0, 1.3)), (1.0, (0.1, 0, 0.22))],
-    }))
-    # HeavyAttack (Overhead Launcher / Cleave)
-    anims.append(make_anim("HeavyAttack", 0.62, {
-        "Spine": [(0.0, (-0.35, 0, 0)), (0.4, (-0.4, 0, 0)), (0.7, (0.55, 0, 0)), (1.0, (0.05, 0, 0))],
-        "UpperArm_R": [(0.0, (-2.5, 0, -0.2)), (0.4, (-2.6, 0, -0.2)), (0.7, (0.2, 0, -0.2)), (1.0, (0.1, 0, -0.22))],
-        "UpperArm_L": [(0.0, (-2.3, 0, 0.2)), (0.4, (-2.4, 0, 0.2)), (0.7, (0.2, 0, 0.2)), (1.0, (0.1, 0, 0.22))],
-    }))
-    # Special (Power Burst / Cast)
-    anims.append(make_anim("Special", 0.55, {
-        "Spine": [(0.0, (-0.25, 0, 0)), (0.45, (0.35, 0, 0)), (1.0, (0.05, 0, 0))],
-        "UpperArm_R": [(0.0, (-1.2, 0, -0.8)), (0.45, (-1.4, 0, 0.1)), (1.0, (0.1, 0, -0.22))],
-        "UpperArm_L": [(0.0, (-1.2, 0, 0.8)), (0.45, (-1.4, 0, -0.1)), (1.0, (0.1, 0, 0.22))],
-    }))
-    # Ultimate (Cinematic Ascension & Strike)
-    anims.append(make_anim("Ultimate", 1.1, {
-        "Hips": [(0.0, (0, 0, 0)), (0.4, (0, 3.14, 0)), (0.8, (0, 6.28, 0)), (1.0, (0, 6.28, 0))],
-        "Spine": [(0.0, (-0.35, 0, 0)), (0.45, (-0.4, 0, 0)), (0.75, (0.6, 0, 0)), (1.0, (0.05, 0, 0))],
-        "UpperArm_R": [(0.0, (-2.4, 0, -0.8)), (0.5, (-2.6, 0, -0.3)), (0.75, (0.2, 0, -0.4)), (1.0, (0.1, 0, -0.22))],
-        "UpperArm_L": [(0.0, (-2.4, 0, 0.8)), (0.5, (-2.6, 0, 0.3)), (0.75, (0.2, 0, 0.4)), (1.0, (0.1, 0, 0.22))],
-        "HairTail": [(0.0, (1.1, 0, 0)), (0.5, (1.3, 0, 0)), (1.0, (0.1, 0, 0))],
-    }))
-    # Hit & Stagger
-    anims.append(make_anim("Hit", 0.32, {
-        "Spine": [(0.0, (-0.35, 0, 0)), (0.5, (-0.45, 0, 0.12)), (1.0, (0.0, 0, 0))],
-        "Head": [(0.0, (-0.3, 0, 0)), (1.0, (0.0, 0, 0))],
-    }))
-    anims.append(make_anim("Telegraph", 0.65, {
-        "Spine": [(0.0, (-0.35, -0.4, 0)), (0.7, (-0.45, -0.5, 0)), (1.0, (-0.35, -0.4, 0))],
-        "UpperArm_R": [(0.0, (-2.2, 0, -0.6)), (0.7, (-2.5, 0, -0.7)), (1.0, (-2.2, 0, -0.6))],
-    }))
-    # Death
-    anims.append(make_anim("Death", 0.9, {
-        "Hips": [(0.0, (0, 0, 0)), (0.6, (-1.2, 0, 0)), (1.0, (-1.52, 0, 0))],
-        "UpperArm_L": [(0.0, (0, 0, 0.3)), (1.0, (-0.4, 0, 1.1))],
-        "UpperArm_R": [(0.0, (0, 0, -0.3)), (1.0, (-0.4, 0, -1.1))],
-    }))
-    # Victory
-    anims.append(make_anim("Victory", 1.2, {
-        "Spine": [(0.0, (0, 0, 0)), (0.5, (-0.12, 0.15, 0)), (1.0, (-0.08, 0.1, 0))],
-        "UpperArm_R": [(0.0, (0, 0, -0.2)), (0.5, (-2.3, 0, -0.35)), (1.0, (-2.1, 0, -0.3))],
-        "UpperArm_L": [(0.0, (0, 0, 0.2)), (0.5, (0.15, 0, 0.45)), (1.0, (0.15, 0, 0.4))],
-    }))
-    return anims
+    return [
+        make_anim("Idle", 1.8, {
+            "Chest": [(0.0, (0.03, 0, 0)), (0.5, (0.07, 0, 0)), (1.0, (0.03, 0, 0))],
+            "UpperArm_R": [(0.0, (0.08, 0, -0.16)), (0.5, (0.14, 0, -0.20)), (1.0, (0.08, 0, -0.16))],
+            "UpperArm_L": [(0.0, (0.08, 0, 0.16)), (0.5, (0.14, 0, 0.20)), (1.0, (0.08, 0, 0.16))],
+            "HairTail": [(0.0, (0.08, 0, -0.04)), (0.5, (0.16, 0, 0.04)), (1.0, (0.08, 0, -0.04))],
+        }),
+        make_anim("Walk", 0.85, {
+            "Hips": [(0.0, (0, 0.06, 0)), (0.5, (0, -0.06, 0)), (1.0, (0, 0.06, 0))],
+            "Thigh_L": [(0.0, (-0.45, 0, 0)), (0.5, (0.45, 0, 0)), (1.0, (-0.45, 0, 0))],
+            "Thigh_R": [(0.0, (0.45, 0, 0)), (0.5, (-0.45, 0, 0)), (1.0, (0.45, 0, 0))],
+            "Calf_L": [(0.0, (0.12, 0, 0)), (0.25, (0.55, 0, 0)), (0.5, (0.1, 0, 0)), (1.0, (0.12, 0, 0))],
+            "Calf_R": [(0.0, (0.1, 0, 0)), (0.5, (0.12, 0, 0)), (0.75, (0.55, 0, 0)), (1.0, (0.1, 0, 0))],
+            "UpperArm_L": [(0.0, (0.35, 0, 0.14)), (0.5, (-0.35, 0, 0.14)), (1.0, (0.35, 0, 0.14))],
+            "UpperArm_R": [(0.0, (-0.35, 0, -0.14)), (0.5, (0.35, 0, -0.14)), (1.0, (-0.35, 0, -0.14))],
+        }),
+        make_anim("Run", 0.54, {
+            "Spine": [(0.0, (0.25, 0, 0)), (1.0, (0.25, 0, 0))],
+            "Thigh_L": [(0.0, (-0.85, 0, 0)), (0.5, (0.75, 0, 0)), (1.0, (-0.85, 0, 0))],
+            "Thigh_R": [(0.0, (0.75, 0, 0)), (0.5, (-0.85, 0, 0)), (1.0, (0.75, 0, 0))],
+            "Calf_L": [(0.0, (0.2, 0, 0)), (0.25, (0.95, 0, 0)), (0.5, (0.2, 0, 0)), (1.0, (0.2, 0, 0))],
+            "Calf_R": [(0.0, (0.2, 0, 0)), (0.5, (0.2, 0, 0)), (0.75, (0.95, 0, 0)), (1.0, (0.2, 0, 0))],
+            "UpperArm_L": [(0.0, (0.75, 0, 0.18)), (0.5, (-0.75, 0, 0.18)), (1.0, (0.75, 0, 0.18))],
+            "UpperArm_R": [(0.0, (-0.75, 0, -0.18)), (0.5, (0.75, 0, -0.18)), (1.0, (-0.75, 0, -0.18))],
+        }),
+        make_anim("Jump", 0.45, {
+            "Spine": [(0.0, (-0.1, 0, 0)), (1.0, (0.08, 0, 0))],
+            "Thigh_L": [(0.0, (-0.6, 0, 0)), (1.0, (-0.35, 0, 0))],
+            "Calf_L": [(0.0, (0.9, 0, 0)), (1.0, (0.5, 0, 0))],
+            "UpperArm_L": [(0.0, (-1.1, 0, 0.4)), (1.0, (-0.8, 0, 0.35))],
+            "UpperArm_R": [(0.0, (-1.1, 0, -0.4)), (1.0, (-0.8, 0, -0.35))],
+        }),
+        make_anim("Fall", 0.5, {
+            "Thigh_L": [(0.0, (-0.3, 0, 0.1)), (0.5, (-0.4, 0, 0.1)), (1.0, (-0.3, 0, 0.1))],
+            "UpperArm_L": [(0.0, (-0.5, 0, 0.7)), (0.5, (-0.6, 0, 0.8)), (1.0, (-0.5, 0, 0.7))],
+            "UpperArm_R": [(0.0, (-0.5, 0, -0.7)), (0.5, (-0.6, 0, -0.8)), (1.0, (-0.5, 0, -0.7))],
+        }),
+        make_anim("Dodge", 0.34, {
+            "Spine": [(0.0, (0.55, 0, 0)), (0.5, (0.78, 0, 0)), (1.0, (0.1, 0, 0))],
+            "UpperArm_L": [(0.0, (0.6, 0, 0.3)), (1.0, (0.1, 0, 0.2))],
+            "UpperArm_R": [(0.0, (0.6, 0, -0.3)), (1.0, (0.1, 0, -0.2))],
+            "Thigh_L": [(0.0, (-0.75, 0, 0)), (1.0, (0.0, 0, 0))],
+        }),
+        make_anim("Attack1", 0.36, {
+            "Spine": [(0.0, (0.1, -0.5, 0)), (0.45, (0.28, 0.70, 0)), (1.0, (0.05, 0, 0))],
+            "UpperArm_R": [(0.0, (-1.2, -0.6, -0.9)), (0.45, (-0.6, 0.9, 0.4)), (1.0, (0.08, 0, -0.16))],
+            "Forearm_R": [(0.0, (-0.8, 0, 0)), (0.45, (-0.2, 0, 0)), (1.0, (-0.25, 0, 0))],
+            "UpperArm_L": [(0.0, (0.3, 0, 0.4)), (0.45, (0.5, 0, 0.6)), (1.0, (0.08, 0, 0.16))],
+        }),
+        make_anim("Attack2", 0.38, {
+            "Spine": [(0.0, (0.15, 0.65, 0)), (0.45, (0.24, -0.80, 0)), (1.0, (0.05, 0, 0))],
+            "UpperArm_R": [(0.0, (-0.4, 1.0, 0.4)), (0.45, (-0.9, -0.9, -0.9)), (1.0, (0.08, 0, -0.16))],
+            "UpperArm_L": [(0.0, (-0.6, 0.5, 0.4)), (0.45, (-0.4, -0.5, 0.6)), (1.0, (0.08, 0, 0.16))],
+        }),
+        make_anim("Attack3", 0.46, {
+            "Hips": [(0.0, (0, 0, 0)), (0.5, (0, 3.14, 0)), (1.0, (0, 6.28, 0))],
+            "Spine": [(0.0, (0.2, 0, 0)), (0.5, (0.32, 0, 0)), (1.0, (0.05, 0, 0))],
+            "UpperArm_R": [(0.0, (-0.9, 0, -1.2)), (0.5, (-0.9, 0, -1.3)), (1.0, (0.08, 0, -0.16))],
+            "UpperArm_L": [(0.0, (-0.9, 0, 1.2)), (0.5, (-0.9, 0, 1.3)), (1.0, (0.08, 0, 0.16))],
+        }),
+        make_anim("HeavyAttack", 0.58, {
+            "Spine": [(0.0, (-0.38, 0, 0)), (0.4, (-0.42, 0, 0)), (0.7, (0.58, 0, 0)), (1.0, (0.05, 0, 0))],
+            "UpperArm_R": [(0.0, (-2.5, 0, -0.2)), (0.4, (-2.6, 0, -0.2)), (0.7, (0.2, 0, -0.2)), (1.0, (0.08, 0, -0.16))],
+            "UpperArm_L": [(0.0, (-2.3, 0, 0.2)), (0.4, (-2.4, 0, 0.2)), (0.7, (0.2, 0, 0.2)), (1.0, (0.08, 0, 0.16))],
+        }),
+        make_anim("Special", 0.52, {
+            "Spine": [(0.0, (-0.25, 0, 0)), (0.45, (0.38, 0, 0)), (1.0, (0.05, 0, 0))],
+            "UpperArm_R": [(0.0, (-1.2, 0, -0.8)), (0.45, (-1.4, 0, 0.1)), (1.0, (0.08, 0, -0.16))],
+            "UpperArm_L": [(0.0, (-1.2, 0, 0.8)), (0.45, (-1.4, 0, -0.1)), (1.0, (0.08, 0, 0.16))],
+        }),
+        make_anim("Ultimate", 1.05, {
+            "Hips": [(0.0, (0, 0, 0)), (0.4, (0, 3.14, 0)), (0.8, (0, 6.28, 0)), (1.0, (0, 6.28, 0))],
+            "Spine": [(0.0, (-0.35, 0, 0)), (0.45, (-0.4, 0, 0)), (0.75, (0.6, 0, 0)), (1.0, (0.05, 0, 0))],
+            "UpperArm_R": [(0.0, (-2.4, 0, -0.8)), (0.5, (-2.6, 0, -0.3)), (0.75, (0.2, 0, -0.4)), (1.0, (0.08, 0, -0.16))],
+            "UpperArm_L": [(0.0, (-2.4, 0, 0.8)), (0.5, (-2.6, 0, 0.3)), (0.75, (0.2, 0, 0.4)), (1.0, (0.08, 0, 0.16))],
+        }),
+        make_anim("Hit", 0.30, {
+            "Spine": [(0.0, (-0.38, 0, 0)), (0.5, (-0.46, 0, 0.12)), (1.0, (0.0, 0, 0))],
+            "Head": [(0.0, (-0.3, 0, 0)), (1.0, (0.0, 0, 0))],
+        }),
+        make_anim("Telegraph", 0.65, {
+            "Spine": [(0.0, (-0.35, -0.4, 0)), (0.7, (-0.45, -0.5, 0)), (1.0, (-0.35, -0.4, 0))],
+            "UpperArm_R": [(0.0, (-2.2, 0, -0.6)), (0.7, (-2.5, 0, -0.7)), (1.0, (-2.2, 0, -0.6))],
+        }),
+        make_anim("Death", 0.9, {
+            "Hips": [(0.0, (0, 0, 0)), (0.6, (-1.2, 0, 0)), (1.0, (-1.52, 0, 0))],
+            "UpperArm_L": [(0.0, (0, 0, 0.3)), (1.0, (-0.4, 0, 1.1))],
+            "UpperArm_R": [(0.0, (0, 0, -0.3)), (1.0, (-0.4, 0, -1.1))],
+        }),
+        make_anim("Victory", 1.2, {
+            "Spine": [(0.0, (0, 0, 0)), (0.5, (-0.12, 0.15, 0)), (1.0, (-0.08, 0.1, 0))],
+            "UpperArm_R": [(0.0, (0, 0, -0.2)), (0.5, (-2.3, 0, -0.35)), (1.0, (-2.1, 0, -0.3))],
+        }),
+    ]
 
 
 def create_female_heroine(cfg, filepath):
     """
-    Creates an adult (21+) stylized anime heroine with distinct face, hair,
-    costume silhouette, weapon attachment, and full 16-clip animation set.
+    Sculpted adult (21+) anime heroine with distinct couture silhouette,
+    expressive layered anime eyes/brows/lips, multi-strand hair, heeled boots, and signature weapons.
     """
-    # Material indices:
-    # 0: Skin, 1: Primary Outfit, 2: Secondary/Trim, 3: Hair, 4: Eyes/AccentGlow, 5: Metal/Boots, 6: Weapon
+    # 0:Skin, 1:OutfitMain, 2:TrimGold/Silver, 3:Hair, 4:IrisGlow, 5:Boots/DarkLeather, 6:Weapon, 7:EyeDark/Lashes, 8:LipRose
     mats = [
-        {"name": "Skin", "color": cfg["skin"], "metallic": 0.02, "roughness": 0.58},
-        {"name": "OutfitMain", "color": cfg["outfit_main"], "metallic": 0.18, "roughness": 0.42},
-        {"name": "OutfitTrim", "color": cfg["outfit_trim"], "metallic": 0.55, "roughness": 0.30},
-        {"name": "Hair", "color": cfg["hair"], "metallic": 0.12, "roughness": 0.38},
-        {"name": "GlowEyes", "color": cfg["glow"], "emissive": cfg["glow"][:3], "metallic": 0.1, "roughness": 0.2},
-        {"name": "BootsMetal", "color": cfg["boots"], "metallic": 0.45, "roughness": 0.32},
-        {"name": "WeaponMat", "color": cfg["weapon_col"], "emissive": cfg["weapon_emissive"], "metallic": 0.75, "roughness": 0.22},
+        {"name": "Skin", "color": cfg["skin"], "metallic": 0.02, "roughness": 0.48},
+        {"name": "OutfitMain", "color": cfg["outfit_main"], "metallic": 0.22, "roughness": 0.38},
+        {"name": "OutfitTrim", "color": cfg["outfit_trim"], "metallic": 0.72, "roughness": 0.24},
+        {"name": "Hair", "color": cfg["hair"], "metallic": 0.15, "roughness": 0.34},
+        {"name": "GlowEyes", "color": cfg["glow"], "emissive": cfg["glow"][:3], "metallic": 0.1, "roughness": 0.15},
+        {"name": "BootsLeather", "color": cfg["boots"], "metallic": 0.35, "roughness": 0.28},
+        {"name": "WeaponMat", "color": cfg["weapon_col"], "emissive": cfg["weapon_emissive"], "metallic": 0.80, "roughness": 0.18},
+        {"name": "Lashes", "color": [0.06, 0.04, 0.08, 1.0], "metallic": 0.05, "roughness": 0.4},
+        {"name": "Lips", "color": [0.78, 0.24, 0.34, 1.0], "metallic": 0.15, "roughness": 0.25},
     ]
 
     mb = MeshBuilder()
-    # Torso & mature hourglass silhouette (Hips=0, Spine=1, Chest=2)
-    mb.add_tapered_limb(1, (0, 0.90, 0), (0, 1.08, 0), 0.145, 0.115, 0.098, 0.082, segs=12, rings=4, j0=0, j1=1, twist_bias=0.04)
-    mb.add_tapered_limb(1, (0, 1.08, 0), (0, 1.38, 0), 0.098, 0.082, 0.145, 0.105, segs=12, rings=4, j0=1, j1=2, twist_bias=0.06)
-    # Adult bust sculpt
-    mb.add_ellipsoid(1, (0.062, 1.30, 0.095), (0.065, 0.065, 0.072), segs=10, rings=6, j=2)
-    mb.add_ellipsoid(1, (-0.062, 1.30, 0.095), (0.065, 0.065, 0.072), segs=10, rings=6, j=2)
-    # Corset belt / waist trim
-    mb.add_tapered_limb(2, (0, 1.04, 0), (0, 1.12, 0), 0.108, 0.090, 0.104, 0.088, segs=12, rings=2, j0=1, j1=1)
+    # Sculpted Pelvis, Hourglass Waist, Chest, and Collarbone
+    mb.add_ellipsoid(1, (0, 0.94, 0), (0.145, 0.085, 0.115), segs=16, rings=8, j=0)
+    mb.add_tapered_limb(1, (0, 0.94, 0), (0, 1.12, 0), 0.135, 0.105, 0.088, 0.072, segs=16, rings=5, j0=0, j1=1, bulge=-0.04)
+    mb.add_tapered_limb(1, (0, 1.12, 0), (0, 1.38, 0), 0.088, 0.072, 0.142, 0.098, segs=16, rings=5, j0=1, j1=2, bulge=0.08)
+    # Upper decolletage skin window
+    mb.add_ellipsoid(0, (0, 1.39, 0.045), (0.095, 0.055, 0.065), segs=14, rings=8, j=2)
+    # Adult bust contour + metallic underbust corset clasp
+    mb.add_ellipsoid(1, (0.058, 1.29, 0.088), (0.066, 0.064, 0.074), segs=14, rings=8, j=2)
+    mb.add_ellipsoid(1, (-0.058, 1.29, 0.088), (0.066, 0.064, 0.074), segs=14, rings=8, j=2)
+    mb.add_torus(2, (0, 1.09, 0), 0.095, 0.015, segs=16, rings=6, j=1)
+    # Choker on neck
+    mb.add_torus(2, (0, 1.46, 0), 0.045, 0.009, segs=12, rings=6, j=3)
 
-    # Skirt / Coat Tails / Bodysuit style
-    skirt_style = cfg["skirt_style"]
-    if skirt_style == "asym_coat":
-        mb.add_tapered_limb(1, (0, 0.62, -0.02), (0, 0.96, 0), 0.22, 0.18, 0.15, 0.12, segs=12, rings=3, j0=0, j1=0)
-        mb.add_cone_blade(2, (0.14, 0.94, 0.0), (0.24, 0.45, -0.10), 0.06, 0.03, 0.02, 0.01, j=0)
-    elif skirt_style == "slit_gown":
-        mb.add_tapered_limb(1, (0, 0.48, -0.02), (0, 0.96, 0), 0.25, 0.20, 0.145, 0.115, segs=14, rings=4, j0=0, j1=0)
-    elif skirt_style == "valkyrie_tassets":
-        mb.add_cone_blade(2, (0.16, 0.96, 0.02), (0.24, 0.64, 0.02), 0.06, 0.08, 0.03, 0.05, j=0)
-        mb.add_cone_blade(2, (-0.16, 0.96, 0.02), (-0.24, 0.64, 0.02), 0.06, 0.08, 0.03, 0.05, j=0)
-    elif skirt_style == "dancer_ribbons":
-        mb.add_tapered_limb(4, (0, 0.72, 0), (0, 0.94, 0), 0.18, 0.14, 0.14, 0.11, segs=10, rings=2, j0=0, j1=0)
-        mb.add_cone_blade(4, (0.18, 1.25, -0.08), (0.36, 0.55, -0.22), 0.04, 0.02, 0.01, 0.01, j=2)
-        mb.add_cone_blade(4, (-0.18, 1.25, -0.08), (-0.36, 0.55, -0.22), 0.04, 0.02, 0.01, 0.01, j=2)
+    # Distinct Couture Silhouette per Heroine
+    ss = cfg["skirt_style"]
+    if ss == "asym_coat":
+        # Open-front gothic crimson coat tails + thigh garter belt
+        mb.add_tapered_limb(1, (0, 0.56, -0.04), (0, 0.96, -0.02), 0.24, 0.14, 0.145, 0.11, segs=16, rings=5, j0=0, j1=0)
+        mb.add_cone_blade(2, (0.14, 0.95, 0.02), (0.28, 0.38, -0.14), 0.07, 0.025, 0.015, 0.008, j=0)
+        mb.add_cone_blade(2, (-0.14, 0.95, 0.02), (-0.28, 0.38, -0.14), 0.07, 0.025, 0.015, 0.008, j=0)
+    elif ss == "reaper_bodysuit":
+        # Sleek open-hip assassin tunic + flowing back shadow scarf
+        mb.add_tapered_limb(1, (0, 0.78, 0.0), (0, 0.96, 0.0), 0.165, 0.125, 0.14, 0.11, segs=14, rings=4, j0=0, j1=0)
+        mb.add_cone_blade(2, (0.0, 1.42, -0.11), (0.12, 0.42, -0.34), 0.11, 0.02, 0.03, 0.01, j=2)
+        mb.add_torus(2, (0.095, 0.74, 0), 0.068, 0.010, segs=12, rings=6, j=11)
+    elif ss == "slit_gown":
+        # Royal high-slit arcane gown + gold mantle collar
+        mb.add_tapered_limb(1, (0, 0.36, -0.05), (0, 0.96, -0.01), 0.28, 0.18, 0.148, 0.115, segs=18, rings=5, j0=0, j1=0)
+        mb.add_torus(2, (0, 1.41, 0), 0.16, 0.018, segs=18, rings=6, j=2, tilt_x=0.18)
+        mb.add_cone_blade(2, (0, 0.95, 0.11), (0, 0.62, 0.16), 0.05, 0.015, 0.01, 0.008, j=0)
+    elif ss == "valkyrie_tassets":
+        # Armored Valkyrie corset + winged hip tassets + sweeping cape
+        mb.add_cone_blade(2, (0.16, 0.98, 0.02), (0.28, 0.56, 0.0), 0.08, 0.09, 0.03, 0.04, j=0)
+        mb.add_cone_blade(2, (-0.16, 0.98, 0.02), (-0.28, 0.56, 0.0), 0.08, 0.09, 0.03, 0.04, j=0)
+        mb.add_cone_blade(1, (0, 1.44, -0.10), (0, 0.34, -0.38), 0.26, 0.025, 0.36, 0.015, j=2)
+    elif ss == "dancer_ribbons":
+        # Flowing sheer energy ribbons + scalloped dancer hip sash
+        mb.add_tapered_limb(4, (0, 0.72, 0), (0, 0.95, 0), 0.19, 0.15, 0.14, 0.11, segs=14, rings=3, j0=0, j1=0)
+        mb.add_cone_blade(4, (0.17, 1.32, -0.08), (0.44, 0.44, -0.26), 0.05, 0.015, 0.01, 0.008, j=2)
+        mb.add_cone_blade(4, (-0.17, 1.32, -0.08), (-0.44, 0.44, -0.26), 0.05, 0.015, 0.01, 0.008, j=2)
 
-    # Neck & Anime Head
-    mb.add_tapered_limb(0, (0, 1.38, 0), (0, 1.52, 0), 0.044, 0.044, 0.040, 0.040, segs=8, rings=2, j0=2, j1=3)
-    mb.add_ellipsoid(0, (0, 1.63, 0.01), (0.105, 0.125, 0.112), segs=14, rings=10, j=4)
-    # Expressive Anime Eyes (glowing iris inserts)
-    mb.add_ellipsoid(4, (0.042, 1.63, 0.105), (0.022, 0.026, 0.014), segs=8, rings=6, j=4)
-    mb.add_ellipsoid(4, (-0.042, 1.63, 0.105), (0.022, 0.026, 0.014), segs=8, rings=6, j=4)
+    # Neck & Sculpted Anime Head (heart-shaped jaw + cheek contour)
+    mb.add_tapered_limb(0, (0, 1.38, 0), (0, 1.52, 0), 0.040, 0.040, 0.036, 0.036, segs=12, rings=3, j0=2, j1=3)
+    mb.add_ellipsoid(0, (0, 1.635, 0.01), (0.098, 0.118, 0.104), segs=18, rings=12, j=4)
+    mb.add_ellipsoid(0, (0, 1.565, 0.032), (0.062, 0.060, 0.075), segs=14, rings=8, j=4) # Chin/jawline
+    # Expressive Anime Eyes (upper lash arc, glowing iris, dark pupil, rose lips)
+    for side in [1, -1]:
+        mb.add_ellipsoid(7, (side * 0.041, 1.648, 0.098), (0.024, 0.007, 0.012), segs=10, rings=5, j=4)
+        mb.add_ellipsoid(4, (side * 0.041, 1.628, 0.099), (0.020, 0.023, 0.012), segs=10, rings=6, j=4)
+        mb.add_ellipsoid(7, (side * 0.041, 1.628, 0.108), (0.010, 0.012, 0.006), segs=8, rings=4, j=4)
+    mb.add_ellipsoid(8, (0, 1.565, 0.103), (0.018, 0.006, 0.008), segs=8, rings=4, j=4)
 
-    # Hair cap + bangs + distinct hairstyle
-    mb.add_ellipsoid(3, (0, 1.66, -0.015), (0.118, 0.128, 0.125), segs=14, rings=8, j=4)
-    mb.add_cone_blade(3, (0.0, 1.73, 0.10), (0.04, 1.63, 0.13), 0.035, 0.02, 0.008, 0.008, j=4)
-    mb.add_cone_blade(3, (-0.04, 1.73, 0.10), (-0.07, 1.62, 0.12), 0.035, 0.02, 0.008, 0.008, j=4)
+    # Rich Multi-Layer Hair Crown + Swept Bangs + Side Framing Locks
+    mb.add_ellipsoid(3, (0, 1.67, -0.018), (0.114, 0.122, 0.122), segs=16, rings=10, j=4)
+    for bx, tipx, tipz in [(0.0, 0.02, 0.125), (0.045, 0.075, 0.115), (-0.045, -0.075, 0.115)]:
+        mb.add_cone_blade(3, (bx, 1.75, 0.09), (tipx, 1.62, tipz), 0.030, 0.018, 0.005, 0.005, j=4)
+    # Face-framing side locks
+    mb.add_tapered_limb(3, (0.095, 1.66, 0.04), (0.098, 1.44, 0.06), 0.026, 0.018, 0.008, 0.008, segs=8, rings=3, j0=4, j1=4)
+    mb.add_tapered_limb(3, (-0.095, 1.66, 0.04), (-0.098, 1.44, 0.06), 0.026, 0.018, 0.008, 0.008, segs=8, rings=3, j0=4, j1=4)
 
-    hair_style = cfg["hair_style"]
-    if hair_style == "twin_tails":
-        mb.add_tapered_limb(3, (0.11, 1.66, -0.06), (0.26, 1.15, -0.18), 0.045, 0.045, 0.015, 0.015, segs=8, rings=3, j0=4, j1=15)
-        mb.add_tapered_limb(3, (-0.11, 1.66, -0.06), (-0.26, 1.15, -0.18), 0.045, 0.045, 0.015, 0.015, segs=8, rings=3, j0=4, j1=15)
-    elif hair_style == "sleek_bob":
-        mb.add_tapered_limb(3, (0, 1.50, -0.04), (0, 1.68, -0.04), 0.125, 0.11, 0.115, 0.115, segs=12, rings=3, j0=15, j1=4)
-    elif hair_style == "empress_long":
-        mb.add_tapered_limb(3, (0, 1.00, -0.12), (0, 1.68, -0.04), 0.15, 0.06, 0.115, 0.10, segs=10, rings=4, j0=15, j1=4)
-        # Crown/Tiara horns
-        mb.add_cone_blade(2, (0.06, 1.75, 0.04), (0.14, 1.90, 0.02), 0.02, 0.02, 0.004, 0.004, j=4)
-        mb.add_cone_blade(2, (-0.06, 1.75, 0.04), (-0.14, 1.90, 0.02), 0.02, 0.02, 0.004, 0.004, j=4)
-    elif hair_style == "valkyrie_braid":
-        mb.add_tapered_limb(3, (0, 1.12, -0.14), (0, 1.65, -0.08), 0.035, 0.035, 0.06, 0.06, segs=8, rings=4, j0=15, j1=4)
-        mb.add_cone_blade(2, (0.11, 1.70, 0.0), (0.20, 1.84, -0.05), 0.015, 0.03, 0.004, 0.01, j=4)
-        mb.add_cone_blade(2, (-0.11, 1.70, 0.0), (-0.20, 1.84, -0.05), 0.015, 0.03, 0.004, 0.01, j=4)
-    elif hair_style == "twin_buns":
-        mb.add_ellipsoid(3, (0.11, 1.76, -0.04), (0.055, 0.055, 0.055), segs=10, rings=6, j=4)
-        mb.add_ellipsoid(3, (-0.11, 1.76, -0.04), (0.055, 0.055, 0.055), segs=10, rings=6, j=4)
-        mb.add_tapered_limb(3, (0, 1.25, -0.12), (0, 1.64, -0.06), 0.04, 0.03, 0.08, 0.05, segs=8, rings=3, j0=15, j1=4)
+    hs = cfg["hair_style"]
+    if hs == "twin_tails":
+        mb.add_torus(2, (0.11, 1.68, -0.05), 0.028, 0.010, segs=10, rings=5, j=4)
+        mb.add_torus(2, (-0.11, 1.68, -0.05), 0.028, 0.010, segs=10, rings=5, j=4)
+        mb.add_tapered_limb(3, (0.11, 1.68, -0.05), (0.26, 1.05, -0.20), 0.044, 0.044, 0.012, 0.012, segs=10, rings=5, j0=4, j1=15, bulge=0.18)
+        mb.add_tapered_limb(3, (-0.11, 1.68, -0.05), (-0.26, 1.05, -0.20), 0.044, 0.044, 0.012, 0.012, segs=10, rings=5, j0=4, j1=15, bulge=0.18)
+    elif hs == "sleek_bob":
+        mb.add_tapered_limb(3, (0, 1.48, -0.04), (0, 1.69, -0.04), 0.125, 0.115, 0.115, 0.115, segs=14, rings=4, j0=15, j1=4, bulge=0.06)
+    elif hs == "empress_long":
+        mb.add_tapered_limb(3, (0, 0.94, -0.14), (0, 1.68, -0.05), 0.17, 0.065, 0.115, 0.10, segs=14, rings=5, j0=15, j1=4, bulge=0.08)
+        mb.add_torus(2, (0, 1.75, 0.0), 0.105, 0.012, segs=16, rings=6, j=4)
+        mb.add_cone_blade(2, (0.06, 1.76, 0.03), (0.15, 1.94, 0.0), 0.02, 0.02, 0.004, 0.004, j=4)
+        mb.add_cone_blade(2, (-0.06, 1.76, 0.03), (-0.15, 1.94, 0.0), 0.02, 0.02, 0.004, 0.004, j=4)
+    elif hs == "valkyrie_braid":
+        mb.add_tapered_limb(3, (0, 1.06, -0.15), (0, 1.66, -0.08), 0.028, 0.028, 0.062, 0.058, segs=10, rings=6, j0=15, j1=4, bulge=0.12)
+        mb.add_cone_blade(2, (0.10, 1.70, 0.0), (0.24, 1.88, -0.08), 0.015, 0.038, 0.004, 0.01, j=4)
+        mb.add_cone_blade(2, (-0.10, 1.70, 0.0), (-0.24, 1.88, -0.08), 0.015, 0.038, 0.004, 0.01, j=4)
+    elif hs == "twin_buns":
+        mb.add_ellipsoid(3, (0.11, 1.77, -0.04), (0.056, 0.056, 0.056), segs=12, rings=8, j=4)
+        mb.add_ellipsoid(3, (-0.11, 1.77, -0.04), (0.056, 0.056, 0.056), segs=12, rings=8, j=4)
+        mb.add_torus(2, (0.11, 1.77, -0.04), 0.058, 0.009, segs=12, rings=5, j=4)
+        mb.add_torus(2, (-0.11, 1.77, -0.04), 0.058, 0.009, segs=12, rings=5, j=4)
+        mb.add_tapered_limb(3, (0, 1.24, -0.12), (0, 1.64, -0.06), 0.038, 0.025, 0.08, 0.05, segs=10, rings=4, j0=15, j1=4)
 
-    # Shoulder armor / pauldrons for Valkyrie or Empress
     if cfg.get("pauldrons"):
-        mb.add_ellipsoid(2, (0.20, 1.43, 0.0), (0.085, 0.055, 0.085), segs=10, rings=6, j=2)
-        mb.add_ellipsoid(2, (-0.20, 1.43, 0.0), (0.085, 0.055, 0.085), segs=10, rings=6, j=2)
+        mb.add_ellipsoid(2, (0.18, 1.43, 0.0), (0.088, 0.048, 0.082), segs=12, rings=6, j=2)
+        mb.add_ellipsoid(2, (-0.18, 1.43, 0.0), (0.088, 0.048, 0.082), segs=12, rings=6, j=2)
 
-    # Arms (Left: 5->6->7, Right: 8->9->10)
-    mb.add_tapered_limb(0, (0.19, 1.41, 0), (0.36, 1.24, 0), 0.045, 0.045, 0.038, 0.038, segs=8, rings=3, j0=5, j1=6)
-    mb.add_tapered_limb(1, (0.36, 1.24, 0), (0.48, 1.06, 0.04), 0.038, 0.038, 0.030, 0.030, segs=8, rings=3, j0=6, j1=7)
-    mb.add_ellipsoid(0, (0.50, 1.03, 0.05), (0.034, 0.042, 0.030), segs=8, rings=5, j=7)
+    # Slender Sculpted Arms & Opera Gloves (Left 5->6->7, Right 8->9->10)
+    mb.add_tapered_limb(0, (0.16, 1.40, 0), (0.31, 1.24, 0), 0.040, 0.040, 0.034, 0.034, segs=10, rings=4, j0=5, j1=6)
+    mb.add_tapered_limb(5, (0.31, 1.24, 0), (0.42, 1.06, 0.04), 0.036, 0.036, 0.027, 0.027, segs=10, rings=4, j0=6, j1=7)
+    mb.add_ellipsoid(0, (0.44, 1.03, 0.05), (0.028, 0.036, 0.026), segs=10, rings=6, j=7)
 
-    mb.add_tapered_limb(0, (-0.19, 1.41, 0), (-0.36, 1.24, 0), 0.045, 0.045, 0.038, 0.038, segs=8, rings=3, j0=8, j1=9)
-    mb.add_tapered_limb(1, (-0.36, 1.24, 0), (-0.48, 1.06, 0.04), 0.038, 0.038, 0.030, 0.030, segs=8, rings=3, j0=9, j1=10)
-    mb.add_ellipsoid(0, (-0.50, 1.03, 0.05), (0.034, 0.042, 0.030), segs=8, rings=5, j=10)
+    mb.add_tapered_limb(0, (-0.16, 1.40, 0), (-0.31, 1.24, 0), 0.040, 0.040, 0.034, 0.034, segs=10, rings=4, j0=8, j1=9)
+    mb.add_tapered_limb(5, (-0.31, 1.24, 0), (-0.42, 1.06, 0.04), 0.036, 0.036, 0.027, 0.027, segs=10, rings=4, j0=9, j1=10)
+    mb.add_ellipsoid(0, (-0.44, 1.03, 0.05), (0.028, 0.036, 0.026), segs=10, rings=6, j=10)
 
-    # Legs + Thigh-high Gothic Boots (Left: 11->12, Right: 13->14)
-    mb.add_tapered_limb(0, (0.10, 0.92, 0), (0.10, 0.56, 0), 0.078, 0.078, 0.052, 0.052, segs=10, rings=4, j0=11, j1=12, twist_bias=0.05)
-    mb.add_tapered_limb(5, (0.10, 0.56, 0), (0.10, 0.05, 0), 0.054, 0.054, 0.042, 0.045, segs=10, rings=4, j0=12, j1=12, twist_bias=0.06)
-    mb.add_box(5, (0.10, 0.04, 0.05), (0.085, 0.075, 0.19), j=12)
+    # Sculpted Legs + Pointed High-Heeled Thigh-High Boots
+    for side, j_th, j_ca in [(1, 11, 12), (-1, 13, 14)]:
+        x = side * 0.092
+        mb.add_tapered_limb(0, (x, 0.92, 0), (x, 0.56, 0), 0.074, 0.074, 0.050, 0.050, segs=12, rings=5, j0=j_th, j1=j_ca, bulge=0.06)
+        mb.add_torus(2, (x, 0.56, 0), 0.052, 0.008, segs=12, rings=5, j=j_ca)
+        mb.add_tapered_limb(5, (x, 0.56, 0), (x, 0.08, 0), 0.052, 0.052, 0.036, 0.038, segs=12, rings=5, j0=j_ca, j1=j_ca, bulge=0.08)
+        mb.add_ellipsoid(5, (x, 0.045, 0.055), (0.038, 0.032, 0.095), segs=12, rings=6, j=j_ca)
+        mb.add_tapered_limb(2, (x, 0.0, -0.03), (x, 0.06, -0.02), 0.012, 0.012, 0.016, 0.016, segs=8, rings=2, j0=j_ca, j1=j_ca)
 
-    mb.add_tapered_limb(0, (-0.10, 0.92, 0), (-0.10, 0.56, 0), 0.078, 0.078, 0.052, 0.052, segs=10, rings=4, j0=13, j1=14, twist_bias=0.05)
-    mb.add_tapered_limb(5, (-0.10, 0.56, 0), (-0.10, 0.05, 0), 0.054, 0.054, 0.042, 0.045, segs=10, rings=4, j0=14, j1=14, twist_bias=0.06)
-    mb.add_box(5, (-0.10, 0.04, 0.05), (0.085, 0.075, 0.19), j=14)
+    # Detailed Signature Weapons
+    wt = cfg["weapon_type"]
+    if wt == "katana":
+        mb.add_tapered_limb(2, (-0.44, 1.00, 0.0), (-0.44, 1.04, 0.24), 0.016, 0.016, 0.016, 0.016, segs=8, rings=2, j0=10, j1=10)
+        mb.add_torus(2, (-0.44, 1.04, 0.24), 0.048, 0.010, segs=12, rings=5, j=10, tilt_x=1.57)
+        mb.add_cone_blade(6, (-0.44, 1.04, 0.24), (-0.44, 1.16, 1.28), 0.016, 0.030, 0.003, 0.005, j=10)
+    elif wt == "dual_daggers":
+        for sx, jh in [(-0.44, 10), (0.44, 7)]:
+            mb.add_torus(2, (sx, 1.03, 0.10), 0.036, 0.008, segs=10, rings=5, j=jh, tilt_x=1.57)
+            mb.add_cone_blade(6, (sx, 1.03, 0.10), (sx * 1.05, 0.94, 0.64), 0.020, 0.032, 0.002, 0.004, j=jh)
+    elif wt == "staff":
+        mb.add_tapered_limb(2, (-0.44, 0.28, 0.10), (-0.44, 1.82, 0.10), 0.016, 0.016, 0.022, 0.022, segs=10, rings=4, j0=10, j1=10)
+        mb.add_torus(2, (-0.44, 1.94, 0.10), 0.11, 0.015, segs=14, rings=6, j=10, tilt_x=0.4)
+        mb.add_ellipsoid(6, (-0.44, 1.94, 0.10), (0.065, 0.075, 0.065), segs=12, rings=8, j=10)
+    elif wt == "greatsword":
+        mb.add_box(2, (-0.44, 1.04, 0.16), (0.28, 0.045, 0.07), j=10)
+        mb.add_cone_blade(6, (-0.44, 1.04, 0.20), (-0.44, 1.18, 1.58), 0.078, 0.024, 0.010, 0.006, j=10)
+    elif wt == "chakrams":
+        for sx, jh in [(-0.48, 10), (0.48, 7)]:
+            mb.add_torus(6, (sx, 1.02, 0.14), 0.20, 0.022, segs=18, rings=6, j=jh, tilt_x=1.57)
+            mb.add_torus(2, (sx, 1.02, 0.14), 0.15, 0.012, segs=14, rings=5, j=jh, tilt_x=1.57)
 
-    # Bound signature weapon on Hand_R (joint 10) or dual on Hand_L (joint 7)
-    wtype = cfg["weapon_type"]
-    if wtype == "katana":
-        mb.add_tapered_limb(2, (-0.50, 1.00, 0.02), (-0.50, 1.04, 0.22), 0.016, 0.016, 0.016, 0.016, segs=6, rings=2, j0=10, j1=10)
-        mb.add_cone_blade(6, (-0.50, 1.04, 0.22), (-0.50, 1.12, 1.18), 0.012, 0.026, 0.002, 0.004, j=10)
-    elif wtype == "dual_daggers":
-        mb.add_cone_blade(6, (-0.50, 1.03, 0.10), (-0.52, 0.96, 0.56), 0.016, 0.028, 0.002, 0.004, j=10)
-        mb.add_cone_blade(6, (0.50, 1.03, 0.10), (0.52, 0.96, 0.56), 0.016, 0.028, 0.002, 0.004, j=7)
-    elif wtype == "staff":
-        mb.add_tapered_limb(2, (-0.50, 0.35, 0.10), (-0.50, 1.78, 0.10), 0.018, 0.018, 0.022, 0.022, segs=8, rings=3, j0=10, j1=10)
-        mb.add_ellipsoid(6, (-0.50, 1.88, 0.10), (0.08, 0.09, 0.08), segs=10, rings=8, j=10)
-    elif wtype == "greatsword":
-        mb.add_box(2, (-0.50, 1.04, 0.14), (0.24, 0.04, 0.06), j=10)
-        mb.add_cone_blade(6, (-0.50, 1.04, 0.18), (-0.50, 1.15, 1.45), 0.065, 0.022, 0.008, 0.005, j=10)
-    elif wtype == "chakrams":
-        mb.add_ellipsoid(6, (-0.54, 1.02, 0.12), (0.02, 0.18, 0.18), segs=12, rings=6, j=10)
-        mb.add_ellipsoid(6, (0.54, 1.02, 0.12), (0.02, 0.18, 0.18), segs=12, rings=6, j=7)
-
-    anims = build_humanoid_animations()
-    build_glb(filepath, mats, HUMANOID_JOINTS, mb, anims)
+    build_glb(filepath, mats, HUMANOID_JOINTS, mb, build_humanoid_animations())
 
 
 def create_enemy_or_boss(cfg, filepath):
     scale = cfg.get("scale", 1.0)
-    joints = []
-    for j in HUMANOID_JOINTS:
-        joints.append({
-            "name": j["name"],
-            "parent": j["parent"],
-            "pos": (j["pos"][0] * scale, j["pos"][1] * scale, j["pos"][2] * scale),
-        })
+    joints = [{"name": j["name"], "parent": j["parent"], "pos": (j["pos"][0] * scale, j["pos"][1] * scale, j["pos"][2] * scale)} for j in HUMANOID_JOINTS]
 
     mats = [
-        {"name": "Body", "color": cfg["body"], "metallic": cfg.get("metallic", 0.25), "roughness": 0.50},
-        {"name": "Armor", "color": cfg["armor"], "metallic": 0.65, "roughness": 0.30},
-        {"name": "Glow", "color": cfg["glow"], "emissive": cfg["glow"][:3], "metallic": 0.1, "roughness": 0.2},
-        {"name": "Weapon", "color": cfg["weapon"], "emissive": cfg.get("w_emissive", [0.1, 0.0, 0.0]), "metallic": 0.7, "roughness": 0.25},
+        {"name": "Body", "color": cfg["body"], "metallic": cfg.get("metallic", 0.25), "roughness": 0.48},
+        {"name": "Armor", "color": cfg["armor"], "metallic": 0.70, "roughness": 0.26},
+        {"name": "Glow", "color": cfg["glow"], "emissive": cfg["glow"][:3], "metallic": 0.1, "roughness": 0.18},
+        {"name": "Weapon", "color": cfg["weapon"], "emissive": cfg.get("w_emissive", [0.15, 0.02, 0.02]), "metallic": 0.78, "roughness": 0.22},
     ]
 
     mb = MeshBuilder()
     s = scale
-    wmul = cfg.get("bulk", 1.0)
-    # Torso
-    mb.add_tapered_limb(0, (0, 0.90 * s, 0), (0, 1.42 * s, 0), 0.16 * s * wmul, 0.13 * s * wmul, 0.22 * s * wmul, 0.15 * s * wmul, segs=10, rings=4, j0=0, j1=2)
-    # Armor chestplate
-    mb.add_box(1, (0, 1.28 * s, 0.02 * s), (0.38 * s * wmul, 0.28 * s, 0.26 * s * wmul), j=2)
-    # Head + glowing eyes
-    mb.add_ellipsoid(0, (0, 1.62 * s, 0.02 * s), (0.12 * s, 0.14 * s, 0.13 * s), segs=10, rings=8, j=4)
-    mb.add_ellipsoid(2, (0.045 * s, 1.63 * s, 0.13 * s), (0.024 * s, 0.018 * s, 0.015 * s), segs=6, rings=4, j=4)
-    mb.add_ellipsoid(2, (-0.045 * s, 1.63 * s, 0.13 * s), (0.024 * s, 0.018 * s, 0.015 * s), segs=6, rings=4, j=4)
+    w = cfg.get("bulk", 1.0)
+    # Sculpted muscular/armored torso + glowing core rune
+    mb.add_tapered_limb(0, (0, 0.90 * s, 0), (0, 1.44 * s, 0), 0.15 * s * w, 0.12 * s * w, 0.24 * s * w, 0.16 * s * w, segs=14, rings=5, j0=0, j1=2, bulge=0.06)
+    mb.add_ellipsoid(1, (0, 1.30 * s, 0.02 * s), (0.24 * s * w, 0.17 * s, 0.16 * s * w), segs=14, rings=8, j=2)
+    mb.add_ellipsoid(2, (0, 1.30 * s, 0.16 * s * w), (0.06 * s, 0.08 * s, 0.03 * s), segs=10, rings=6, j=2)
+    mb.add_torus(1, (0, 1.02 * s, 0), 0.16 * s * w, 0.028 * s, segs=14, rings=6, j=1)
 
-    # Horns / Crown / Wings based on archetype
+    # Helm / Head + visor eyes
+    mb.add_ellipsoid(1, (0, 1.63 * s, 0.01 * s), (0.12 * s, 0.145 * s, 0.13 * s), segs=14, rings=10, j=4)
+    mb.add_ellipsoid(2, (0.046 * s, 1.64 * s, 0.125 * s), (0.028 * s, 0.014 * s, 0.014 * s), segs=8, rings=5, j=4)
+    mb.add_ellipsoid(2, (-0.046 * s, 1.64 * s, 0.125 * s), (0.028 * s, 0.014 * s, 0.014 * s), segs=8, rings=5, j=4)
+
     if cfg.get("horns"):
-        mb.add_cone_blade(1, (0.08 * s, 1.72 * s, 0), (0.24 * s, 2.02 * s, -0.06 * s), 0.03 * s, 0.03 * s, 0.005 * s, 0.005 * s, j=4)
-        mb.add_cone_blade(1, (-0.08 * s, 1.72 * s, 0), (-0.24 * s, 2.02 * s, -0.06 * s), 0.03 * s, 0.03 * s, 0.005 * s, 0.005 * s, j=4)
+        for side in [1, -1]:
+            mb.add_cone_blade(1, (side * 0.08 * s, 1.72 * s, 0), (side * 0.28 * s, 2.08 * s, -0.06 * s), 0.032 * s, 0.032 * s, 0.005 * s, 0.005 * s, j=4)
+    if cfg.get("halo"):
+        mb.add_torus(2, (0, 1.76 * s, -0.14 * s), 0.42 * s, 0.025 * s, segs=20, rings=6, j=2, tilt_x=1.45)
     if cfg.get("wings"):
-        mb.add_cone_blade(2, (0.14 * s, 1.38 * s, -0.14 * s), (0.88 * s, 1.95 * s, -0.45 * s), 0.12 * s, 0.04 * s, 0.02 * s, 0.01 * s, j=2)
-        mb.add_cone_blade(2, (-0.14 * s, 1.38 * s, -0.14 * s), (-0.88 * s, 1.95 * s, -0.45 * s), 0.12 * s, 0.04 * s, 0.02 * s, 0.01 * s, j=2)
+        for side in [1, -1]:
+            mb.add_cone_blade(2, (side * 0.14 * s, 1.40 * s, -0.14 * s), (side * 1.02 * s, 2.05 * s, -0.48 * s), 0.15 * s, 0.04 * s, 0.02 * s, 0.01 * s, j=2)
+            mb.add_cone_blade(1, (side * 0.14 * s, 1.32 * s, -0.14 * s), (side * 0.85 * s, 1.45 * s, -0.44 * s), 0.12 * s, 0.03 * s, 0.02 * s, 0.01 * s, j=2)
     if cfg.get("pauldrons"):
-        mb.add_ellipsoid(1, (0.26 * s * wmul, 1.44 * s, 0), (0.12 * s, 0.09 * s, 0.12 * s), segs=8, rings=6, j=2)
-        mb.add_ellipsoid(1, (-0.26 * s * wmul, 1.44 * s, 0), (0.12 * s, 0.09 * s, 0.12 * s), segs=8, rings=6, j=2)
+        for side in [1, -1]:
+            mb.add_ellipsoid(1, (side * 0.26 * s * w, 1.44 * s, 0), (0.13 * s, 0.095 * s, 0.13 * s), segs=12, rings=6, j=2)
+            mb.add_cone_blade(2, (side * 0.28 * s * w, 1.50 * s, 0), (side * 0.42 * s * w, 1.72 * s, 0), 0.03 * s, 0.03 * s, 0.005 * s, 0.005 * s, j=2)
 
-    # Arms & Legs
-    mb.add_tapered_limb(0, (0.20 * s * wmul, 1.41 * s, 0), (0.45 * s * wmul, 1.05 * s, 0.04 * s), 0.065 * s * wmul, 0.065 * s * wmul, 0.045 * s, 0.045 * s, segs=8, rings=3, j0=5, j1=7)
-    mb.add_tapered_limb(0, (-0.20 * s * wmul, 1.41 * s, 0), (-0.45 * s * wmul, 1.05 * s, 0.04 * s), 0.065 * s * wmul, 0.065 * s * wmul, 0.045 * s, 0.045 * s, segs=8, rings=3, j0=8, j1=10)
-    mb.add_tapered_limb(1, (0.12 * s * wmul, 0.92 * s, 0), (0.12 * s * wmul, 0.04 * s, 0), 0.085 * s * wmul, 0.085 * s * wmul, 0.055 * s, 0.055 * s, segs=8, rings=3, j0=11, j1=12)
-    mb.add_tapered_limb(1, (-0.12 * s * wmul, 0.92 * s, 0), (-0.12 * s * wmul, 0.04 * s, 0), 0.085 * s * wmul, 0.085 * s * wmul, 0.055 * s, 0.055 * s, segs=8, rings=3, j0=13, j1=14)
+    # Sculpted armored arms & legs
+    for side, j0, j1 in [(1, 5, 7), (-1, 8, 10)]:
+        mb.add_tapered_limb(0, (side * 0.20 * s * w, 1.41 * s, 0), (side * 0.36 * s * w, 1.23 * s, 0), 0.068 * s * w, 0.068 * s * w, 0.054 * s, 0.054 * s, segs=10, rings=4, j0=j0, j1=j1)
+        mb.add_tapered_limb(1, (side * 0.36 * s * w, 1.23 * s, 0), (side * 0.45 * s * w, 1.05 * s, 0.04 * s), 0.058 * s, 0.058 * s, 0.045 * s, 0.045 * s, segs=10, rings=4, j0=j1, j1=j1)
+    for side, j0, j1 in [(1, 11, 12), (-1, 13, 14)]:
+        mb.add_tapered_limb(0, (side * 0.12 * s * w, 0.92 * s, 0), (side * 0.12 * s * w, 0.50 * s, 0), 0.088 * s * w, 0.088 * s * w, 0.065 * s, 0.065 * s, segs=10, rings=4, j0=j0, j1=j1)
+        mb.add_tapered_limb(1, (side * 0.12 * s * w, 0.50 * s, 0), (side * 0.12 * s * w, 0.04 * s, 0), 0.068 * s, 0.068 * s, 0.055 * s, 0.055 * s, segs=10, rings=4, j0=j1, j1=j1)
 
-    # Weapon
-    mb.add_cone_blade(3, (-0.45 * s * wmul, 1.05 * s, 0.08 * s), (-0.45 * s * wmul, 1.18 * s, 1.15 * s), 0.06 * s, 0.03 * s, 0.008 * s, 0.008 * s, j=10)
-
-    anims = build_humanoid_animations()
-    build_glb(filepath, mats, joints, mb, anims)
+    # Heavy weapon
+    mb.add_cone_blade(3, (-0.45 * s * w, 1.05 * s, 0.08 * s), (-0.45 * s * w, 1.24 * s, 1.35 * s), 0.085 * s, 0.032 * s, 0.012 * s, 0.008 * s, j=10)
+    build_glb(filepath, mats, joints, mb, build_humanoid_animations())
 
 
 def create_prop(kind, filepath):
     mb = MeshBuilder()
     if kind == "arch_gothic":
         mats = [
-            {"name": "Stone", "color": [0.16, 0.15, 0.19, 1.0], "metallic": 0.1, "roughness": 0.85},
-            {"name": "Rune", "color": [0.85, 0.15, 0.35, 1.0], "emissive": [0.7, 0.1, 0.25], "metallic": 0.2, "roughness": 0.3},
+            {"name": "Stone", "color": [0.16, 0.15, 0.20, 1.0], "metallic": 0.12, "roughness": 0.80},
+            {"name": "Rune", "color": [0.92, 0.18, 0.42, 1.0], "emissive": [0.75, 0.12, 0.30], "metallic": 0.25, "roughness": 0.25},
         ]
-        mb.add_box(0, (-2.2, 2.5, 0), (0.7, 5.0, 0.8))
-        mb.add_box(0, (2.2, 2.5, 0), (0.7, 5.0, 0.8))
-        mb.add_box(0, (0, 5.2, 0), (5.4, 0.8, 0.9))
-        mb.add_box(1, (0, 5.2, 0.46), (3.8, 0.2, 0.05))
+        mb.add_box(0, (-2.3, 2.7, 0), (0.8, 5.4, 0.9))
+        mb.add_box(0, (2.3, 2.7, 0), (0.8, 5.4, 0.9))
+        mb.add_box(0, (0, 5.5, 0), (5.8, 0.85, 1.0))
+        mb.add_cone_blade(1, (0, 5.9, 0), (0, 7.2, 0), 0.65, 0.35, 0.05, 0.05)
+        mb.add_box(1, (0, 5.5, 0.52), (4.0, 0.18, 0.06))
     elif kind == "pillar_ruined":
-        mats = [{"name": "Marble", "color": [0.22, 0.22, 0.27, 1.0], "metallic": 0.08, "roughness": 0.72}]
-        mb.add_box(0, (0, 0.3, 0), (1.2, 0.6, 1.2))
-        mb.add_tapered_limb(0, (0, 0.6, 0), (0, 4.2, 0), 0.42, 0.42, 0.36, 0.36, segs=12, rings=3)
+        mats = [
+            {"name": "Marble", "color": [0.24, 0.23, 0.29, 1.0], "metallic": 0.10, "roughness": 0.68},
+            {"name": "GoldTrim", "color": [0.85, 0.68, 0.26, 1.0], "metallic": 0.78, "roughness": 0.28},
+        ]
+        mb.add_box(0, (0, 0.35, 0), (1.35, 0.7, 1.35))
+        mb.add_tapered_limb(0, (0, 0.7, 0), (0, 4.4, 0), 0.44, 0.44, 0.36, 0.36, segs=14, rings=4)
+        mb.add_torus(1, (0, 4.3, 0), 0.44, 0.06, segs=14, rings=6)
     elif kind == "obelisk_rune":
         mats = [
-            {"name": "Obsidian", "color": [0.09, 0.08, 0.13, 1.0], "metallic": 0.4, "roughness": 0.4},
-            {"name": "Glow", "color": [0.55, 0.2, 0.95, 1.0], "emissive": [0.45, 0.15, 0.85], "metallic": 0.1, "roughness": 0.2},
-        ]
-        mb.add_cone_blade(0, (0, 0, 0), (0, 4.5, 0), 0.65, 0.65, 0.05, 0.05)
-        mb.add_box(1, (0, 2.0, 0.36), (0.18, 1.8, 0.08))
-    elif kind == "tree_haunted":
-        mats = [
-            {"name": "Bark", "color": [0.14, 0.10, 0.12, 1.0], "metallic": 0.05, "roughness": 0.92},
-            {"name": "Foliage", "color": [0.18, 0.07, 0.16, 1.0], "metallic": 0.05, "roughness": 0.8},
-        ]
-        mb.add_tapered_limb(0, (0, 0, 0), (0.2, 3.6, 0.1), 0.38, 0.38, 0.15, 0.15, segs=8, rings=4)
-        mb.add_tapered_limb(0, (0.1, 2.8, 0), (1.3, 4.3, 0.4), 0.14, 0.14, 0.04, 0.04, segs=6, rings=2)
-        mb.add_tapered_limb(0, (0.1, 2.9, 0), (-1.2, 4.1, -0.5), 0.14, 0.14, 0.04, 0.04, segs=6, rings=2)
-        mb.add_ellipsoid(1, (0.2, 4.2, 0.1), (1.6, 0.9, 1.5), segs=10, rings=6)
-    elif kind == "brazier_flame":
-        mats = [
-            {"name": "Iron", "color": [0.15, 0.14, 0.16, 1.0], "metallic": 0.8, "roughness": 0.45},
-            {"name": "Ember", "color": [1.0, 0.35, 0.1, 1.0], "emissive": [1.0, 0.32, 0.08], "metallic": 0.0, "roughness": 0.2},
-        ]
-        mb.add_tapered_limb(0, (0, 0, 0), (0, 1.1, 0), 0.28, 0.28, 0.45, 0.45, segs=8, rings=2)
-        mb.add_ellipsoid(1, (0, 1.25, 0), (0.26, 0.32, 0.26), segs=8, rings=6)
-    elif kind == "crystal_void":
-        mats = [{"name": "VoidCrystal", "color": [0.65, 0.15, 0.95, 1.0], "emissive": [0.55, 0.10, 0.85], "metallic": 0.3, "roughness": 0.15}]
-        mb.add_cone_blade(0, (0, 0.5, 0), (0, 2.6, 0), 0.42, 0.42, 0.02, 0.02)
-        mb.add_cone_blade(0, (0, 0.5, 0), (0, -0.3, 0), 0.42, 0.42, 0.02, 0.02)
-    elif kind == "chest_ornate":
-        mats = [
-            {"name": "Wood", "color": [0.18, 0.08, 0.10, 1.0], "metallic": 0.1, "roughness": 0.7},
-            {"name": "Gold", "color": [0.92, 0.72, 0.25, 1.0], "emissive": [0.25, 0.18, 0.04], "metallic": 0.85, "roughness": 0.25},
-        ]
-        mb.add_box(0, (0, 0.35, 0), (1.1, 0.7, 0.7))
-        mb.add_box(1, (0, 0.52, 0.36), (0.22, 0.24, 0.06))
-        mb.add_box(1, (0, 0.70, 0), (1.14, 0.10, 0.74))
-    elif kind == "shrine_healing":
-        mats = [
-            {"name": "Marble", "color": [0.25, 0.24, 0.30, 1.0], "metallic": 0.2, "roughness": 0.5},
-            {"name": "Grace", "color": [0.98, 0.35, 0.55, 1.0], "emissive": [0.9, 0.25, 0.45], "metallic": 0.1, "roughness": 0.2},
+            {"name": "Obsidian", "color": [0.08, 0.07, 0.13, 1.0], "metallic": 0.45, "roughness": 0.32},
+            {"name": "Glow", "color": [0.65, 0.22, 1.0, 1.0], "emissive": [0.52, 0.15, 0.90], "metallic": 0.1, "roughness": 0.2},
         ]
         mb.add_box(0, (0, 0.3, 0), (1.4, 0.6, 1.4))
-        mb.add_tapered_limb(0, (0, 0.6, 0), (0, 1.9, 0), 0.35, 0.35, 0.22, 0.22, segs=10, rings=2)
-        mb.add_ellipsoid(1, (0, 2.35, 0), (0.25, 0.36, 0.25), segs=10, rings=8)
+        mb.add_cone_blade(0, (0, 0.6, 0), (0, 4.8, 0), 0.62, 0.62, 0.04, 0.04)
+        mb.add_torus(1, (0, 2.2, 0), 0.52, 0.045, segs=16, rings=6, tilt_x=0.3)
+    elif kind == "tree_haunted":
+        mats = [
+            {"name": "Bark", "color": [0.14, 0.10, 0.13, 1.0], "metallic": 0.05, "roughness": 0.90},
+            {"name": "Foliage", "color": [0.22, 0.07, 0.20, 1.0], "emissive": [0.10, 0.02, 0.12], "metallic": 0.05, "roughness": 0.75},
+        ]
+        mb.add_tapered_limb(0, (0, 0, 0), (0.2, 3.8, 0.1), 0.42, 0.42, 0.16, 0.16, segs=10, rings=5)
+        mb.add_tapered_limb(0, (0.1, 2.8, 0), (1.5, 4.4, 0.4), 0.15, 0.15, 0.04, 0.04, segs=8, rings=3)
+        mb.add_tapered_limb(0, (0.1, 3.0, 0), (-1.4, 4.2, -0.5), 0.15, 0.15, 0.04, 0.04, segs=8, rings=3)
+        mb.add_ellipsoid(1, (0.2, 4.4, 0.1), (1.8, 1.0, 1.7), segs=12, rings=8)
+        mb.add_ellipsoid(1, (-1.1, 4.0, -0.4), (1.1, 0.7, 1.0), segs=10, rings=6)
+    elif kind == "brazier_flame":
+        mats = [
+            {"name": "Iron", "color": [0.15, 0.14, 0.17, 1.0], "metallic": 0.82, "roughness": 0.38},
+            {"name": "Ember", "color": [1.0, 0.38, 0.12, 1.0], "emissive": [1.0, 0.35, 0.08], "metallic": 0.0, "roughness": 0.18},
+        ]
+        mb.add_tapered_limb(0, (0, 0, 0), (0, 1.15, 0), 0.26, 0.26, 0.48, 0.48, segs=10, rings=3)
+        mb.add_torus(0, (0, 1.15, 0), 0.48, 0.05, segs=12, rings=6)
+        mb.add_cone_blade(1, (0, 1.15, 0), (0, 1.85, 0), 0.26, 0.26, 0.02, 0.02)
+    elif kind == "crystal_void":
+        mats = [{"name": "VoidCrystal", "color": [0.68, 0.18, 0.98, 1.0], "emissive": [0.58, 0.12, 0.88], "metallic": 0.3, "roughness": 0.15}]
+        mb.add_cone_blade(0, (0, 0.6, 0), (0, 2.8, 0), 0.44, 0.44, 0.02, 0.02)
+        mb.add_cone_blade(0, (0, 0.6, 0), (0, -0.2, 0), 0.44, 0.44, 0.02, 0.02)
+        mb.add_torus(0, (0, 1.1, 0), 0.62, 0.035, segs=16, rings=6, tilt_x=0.45)
+    elif kind == "chest_ornate":
+        mats = [
+            {"name": "Wood", "color": [0.20, 0.08, 0.12, 1.0], "metallic": 0.1, "roughness": 0.65},
+            {"name": "Gold", "color": [0.95, 0.74, 0.26, 1.0], "emissive": [0.28, 0.18, 0.04], "metallic": 0.88, "roughness": 0.22},
+        ]
+        mb.add_box(0, (0, 0.36, 0), (1.15, 0.72, 0.72))
+        mb.add_box(1, (0, 0.54, 0.37), (0.24, 0.26, 0.06))
+        mb.add_box(1, (0, 0.72, 0), (1.20, 0.12, 0.76))
+    elif kind == "shrine_healing":
+        mats = [
+            {"name": "Marble", "color": [0.24, 0.22, 0.30, 1.0], "metallic": 0.2, "roughness": 0.48},
+            {"name": "Grace", "color": [1.0, 0.32, 0.58, 1.0], "emissive": [0.95, 0.25, 0.48], "metallic": 0.1, "roughness": 0.18},
+        ]
+        mb.add_box(0, (0, 0.3, 0), (1.5, 0.6, 1.5))
+        mb.add_tapered_limb(0, (0, 0.6, 0), (0, 1.95, 0), 0.36, 0.36, 0.22, 0.22, segs=12, rings=3)
+        mb.add_torus(1, (0, 2.35, 0), 0.42, 0.04, segs=16, rings=6, tilt_x=1.2)
+        mb.add_ellipsoid(1, (0, 2.35, 0), (0.22, 0.32, 0.22), segs=12, rings=8)
+    elif kind == "pedestal_stage":
+        mats = [
+            {"name": "Obsidian", "color": [0.10, 0.08, 0.14, 1.0], "metallic": 0.35, "roughness": 0.35},
+            {"name": "CrimsonTrim", "color": [0.92, 0.20, 0.42, 1.0], "emissive": [0.65, 0.10, 0.28], "metallic": 0.5, "roughness": 0.25},
+        ]
+        mb.add_tapered_limb(0, (0, -0.25, 0), (0, 0.0, 0), 1.35, 1.35, 1.25, 1.25, segs=24, rings=2)
+        mb.add_torus(1, (0, 0.0, 0), 1.25, 0.035, segs=24, rings=6)
+    elif kind == "house_ruined":
+        mats = [
+            {"name": "GothicStone", "color": [0.15, 0.13, 0.17, 1.0], "metallic": 0.1, "roughness": 0.85},
+            {"name": "WindowGlow", "color": [1.0, 0.32, 0.20, 1.0], "emissive": [0.85, 0.22, 0.12], "metallic": 0.1, "roughness": 0.25},
+        ]
+        mb.add_box(0, (0, 2.8, 0), (4.6, 5.6, 4.2))
+        mb.add_cone_blade(0, (0, 5.6, 0), (0, 8.2, 0), 2.6, 2.4, 0.1, 0.1)
+        mb.add_box(1, (0, 3.0, 2.12), (0.9, 1.8, 0.08))
+    elif kind == "throne_obsidian":
+        mats = [
+            {"name": "Obsidian", "color": [0.09, 0.06, 0.12, 1.0], "metallic": 0.55, "roughness": 0.28},
+            {"name": "EclipseGold", "color": [0.95, 0.24, 0.62, 1.0], "emissive": [0.75, 0.14, 0.45], "metallic": 0.6, "roughness": 0.2},
+        ]
+        mb.add_box(0, (0, 0.5, 0), (3.4, 1.0, 2.8))
+        mb.add_box(0, (0, 2.8, -1.0), (2.2, 4.6, 0.6))
+        mb.add_torus(1, (0, 4.4, -0.7), 1.2, 0.08, segs=20, rings=6, tilt_x=1.57)
 
     build_glb(filepath, mats, [], mb, None)
 
@@ -802,73 +825,73 @@ def create_prop(kind, filepath):
 def main():
     heroines = {
         "kaelen_default": {
-            "skin": [0.96, 0.82, 0.78, 1.0], "outfit_main": [0.58, 0.06, 0.14, 1.0],
-            "outfit_trim": [0.12, 0.10, 0.14, 1.0], "hair": [0.78, 0.08, 0.18, 1.0],
-            "glow": [1.0, 0.22, 0.35, 1.0], "boots": [0.10, 0.08, 0.10, 1.0],
-            "weapon_col": [0.95, 0.25, 0.32, 1.0], "weapon_emissive": [0.55, 0.05, 0.10],
+            "skin": [0.97, 0.83, 0.79, 1.0], "outfit_main": [0.64, 0.06, 0.16, 1.0],
+            "outfit_trim": [0.86, 0.68, 0.28, 1.0], "hair": [0.80, 0.08, 0.18, 1.0],
+            "glow": [1.0, 0.24, 0.36, 1.0], "boots": [0.10, 0.08, 0.11, 1.0],
+            "weapon_col": [0.98, 0.25, 0.34, 1.0], "weapon_emissive": [0.60, 0.06, 0.12],
             "skirt_style": "asym_coat", "hair_style": "twin_tails", "weapon_type": "katana", "pauldrons": False,
         },
         "kaelen_alt": {
-            "skin": [0.96, 0.82, 0.78, 1.0], "outfit_main": [0.10, 0.08, 0.13, 1.0],
-            "outfit_trim": [0.85, 0.65, 0.25, 1.0], "hair": [0.92, 0.15, 0.28, 1.0],
-            "glow": [1.0, 0.35, 0.45, 1.0], "boots": [0.35, 0.04, 0.10, 1.0],
-            "weapon_col": [0.95, 0.75, 0.30, 1.0], "weapon_emissive": [0.55, 0.25, 0.08],
+            "skin": [0.97, 0.83, 0.79, 1.0], "outfit_main": [0.09, 0.07, 0.12, 1.0],
+            "outfit_trim": [0.92, 0.72, 0.28, 1.0], "hair": [0.94, 0.18, 0.30, 1.0],
+            "glow": [1.0, 0.38, 0.48, 1.0], "boots": [0.42, 0.05, 0.12, 1.0],
+            "weapon_col": [0.96, 0.78, 0.32, 1.0], "weapon_emissive": [0.58, 0.28, 0.08],
             "skirt_style": "asym_coat", "hair_style": "twin_tails", "weapon_type": "katana", "pauldrons": True,
         },
         "seraphina_default": {
-            "skin": [0.92, 0.80, 0.82, 1.0], "outfit_main": [0.12, 0.09, 0.18, 1.0],
-            "outfit_trim": [0.52, 0.18, 0.78, 1.0], "hair": [0.68, 0.62, 0.85, 1.0],
-            "glow": [0.72, 0.28, 1.0, 1.0], "boots": [0.08, 0.07, 0.11, 1.0],
-            "weapon_col": [0.45, 0.20, 0.75, 1.0], "weapon_emissive": [0.45, 0.12, 0.75],
-            "skirt_style": "asym_coat", "hair_style": "sleek_bob", "weapon_type": "dual_daggers", "pauldrons": False,
+            "skin": [0.93, 0.81, 0.84, 1.0], "outfit_main": [0.13, 0.09, 0.20, 1.0],
+            "outfit_trim": [0.62, 0.22, 0.88, 1.0], "hair": [0.70, 0.64, 0.88, 1.0],
+            "glow": [0.76, 0.32, 1.0, 1.0], "boots": [0.08, 0.07, 0.12, 1.0],
+            "weapon_col": [0.52, 0.22, 0.84, 1.0], "weapon_emissive": [0.48, 0.14, 0.80],
+            "skirt_style": "reaper_bodysuit", "hair_style": "sleek_bob", "weapon_type": "dual_daggers", "pauldrons": False,
         },
         "seraphina_alt": {
-            "skin": [0.92, 0.80, 0.82, 1.0], "outfit_main": [0.45, 0.08, 0.32, 1.0],
-            "outfit_trim": [0.12, 0.10, 0.16, 1.0], "hair": [0.88, 0.82, 0.96, 1.0],
-            "glow": [1.0, 0.28, 0.75, 1.0], "boots": [0.14, 0.08, 0.16, 1.0],
-            "weapon_col": [0.95, 0.30, 0.68, 1.0], "weapon_emissive": [0.60, 0.10, 0.45],
+            "skin": [0.93, 0.81, 0.84, 1.0], "outfit_main": [0.48, 0.08, 0.34, 1.0],
+            "outfit_trim": [0.90, 0.76, 0.96, 1.0], "hair": [0.90, 0.84, 0.98, 1.0],
+            "glow": [1.0, 0.32, 0.78, 1.0], "boots": [0.14, 0.08, 0.18, 1.0],
+            "weapon_col": [0.98, 0.34, 0.72, 1.0], "weapon_emissive": [0.64, 0.12, 0.48],
             "skirt_style": "dancer_ribbons", "hair_style": "sleek_bob", "weapon_type": "dual_daggers", "pauldrons": False,
         },
         "isolde_default": {
-            "skin": [0.97, 0.86, 0.84, 1.0], "outfit_main": [0.24, 0.08, 0.42, 1.0],
-            "outfit_trim": [0.92, 0.74, 0.28, 1.0], "hair": [0.94, 0.90, 0.82, 1.0],
-            "glow": [0.35, 0.80, 1.0, 1.0], "boots": [0.18, 0.08, 0.28, 1.0],
-            "weapon_col": [0.35, 0.85, 1.0, 1.0], "weapon_emissive": [0.20, 0.65, 0.95],
+            "skin": [0.97, 0.86, 0.85, 1.0], "outfit_main": [0.26, 0.08, 0.46, 1.0],
+            "outfit_trim": [0.94, 0.76, 0.30, 1.0], "hair": [0.95, 0.92, 0.84, 1.0],
+            "glow": [0.35, 0.82, 1.0, 1.0], "boots": [0.18, 0.08, 0.30, 1.0],
+            "weapon_col": [0.38, 0.88, 1.0, 1.0], "weapon_emissive": [0.22, 0.68, 0.98],
             "skirt_style": "slit_gown", "hair_style": "empress_long", "weapon_type": "staff", "pauldrons": True,
         },
         "isolde_alt": {
-            "skin": [0.97, 0.86, 0.84, 1.0], "outfit_main": [0.65, 0.10, 0.22, 1.0],
-            "outfit_trim": [0.95, 0.80, 0.38, 1.0], "hair": [0.96, 0.92, 0.88, 1.0],
-            "glow": [1.0, 0.45, 0.25, 1.0], "boots": [0.28, 0.05, 0.12, 1.0],
-            "weapon_col": [1.0, 0.45, 0.22, 1.0], "weapon_emissive": [0.75, 0.22, 0.08],
+            "skin": [0.97, 0.86, 0.85, 1.0], "outfit_main": [0.68, 0.10, 0.24, 1.0],
+            "outfit_trim": [0.96, 0.82, 0.40, 1.0], "hair": [0.98, 0.94, 0.90, 1.0],
+            "glow": [1.0, 0.48, 0.26, 1.0], "boots": [0.30, 0.05, 0.14, 1.0],
+            "weapon_col": [1.0, 0.48, 0.24, 1.0], "weapon_emissive": [0.78, 0.24, 0.08],
             "skirt_style": "slit_gown", "hair_style": "empress_long", "weapon_type": "staff", "pauldrons": True,
         },
         "freya_default": {
-            "skin": [0.95, 0.81, 0.75, 1.0], "outfit_main": [0.72, 0.12, 0.14, 1.0],
-            "outfit_trim": [0.78, 0.78, 0.84, 1.0], "hair": [0.85, 0.42, 0.16, 1.0],
-            "glow": [1.0, 0.62, 0.18, 1.0], "boots": [0.35, 0.36, 0.42, 1.0],
-            "weapon_col": [0.88, 0.86, 0.92, 1.0], "weapon_emissive": [0.45, 0.20, 0.08],
+            "skin": [0.95, 0.81, 0.76, 1.0], "outfit_main": [0.74, 0.12, 0.16, 1.0],
+            "outfit_trim": [0.84, 0.84, 0.90, 1.0], "hair": [0.88, 0.44, 0.16, 1.0],
+            "glow": [1.0, 0.64, 0.20, 1.0], "boots": [0.36, 0.38, 0.44, 1.0],
+            "weapon_col": [0.90, 0.88, 0.94, 1.0], "weapon_emissive": [0.50, 0.22, 0.08],
             "skirt_style": "valkyrie_tassets", "hair_style": "valkyrie_braid", "weapon_type": "greatsword", "pauldrons": True,
         },
         "freya_alt": {
-            "skin": [0.95, 0.81, 0.75, 1.0], "outfit_main": [0.14, 0.14, 0.18, 1.0],
-            "outfit_trim": [0.92, 0.68, 0.24, 1.0], "hair": [0.92, 0.56, 0.22, 1.0],
-            "glow": [1.0, 0.30, 0.20, 1.0], "boots": [0.15, 0.12, 0.15, 1.0],
-            "weapon_col": [0.95, 0.32, 0.18, 1.0], "weapon_emissive": [0.55, 0.12, 0.06],
+            "skin": [0.95, 0.81, 0.76, 1.0], "outfit_main": [0.14, 0.14, 0.19, 1.0],
+            "outfit_trim": [0.94, 0.70, 0.26, 1.0], "hair": [0.94, 0.58, 0.24, 1.0],
+            "glow": [1.0, 0.32, 0.22, 1.0], "boots": [0.16, 0.12, 0.16, 1.0],
+            "weapon_col": [0.96, 0.34, 0.20, 1.0], "weapon_emissive": [0.58, 0.14, 0.06],
             "skirt_style": "valkyrie_tassets", "hair_style": "valkyrie_braid", "weapon_type": "greatsword", "pauldrons": True,
         },
         "lilith_default": {
-            "skin": [0.90, 0.78, 0.84, 1.0], "outfit_main": [0.14, 0.06, 0.24, 1.0],
-            "outfit_trim": [0.22, 0.82, 0.92, 1.0], "hair": [0.09, 0.08, 0.14, 1.0],
-            "glow": [0.25, 0.92, 0.98, 1.0], "boots": [0.10, 0.06, 0.18, 1.0],
-            "weapon_col": [0.25, 0.88, 0.96, 1.0], "weapon_emissive": [0.15, 0.55, 0.78],
+            "skin": [0.91, 0.79, 0.85, 1.0], "outfit_main": [0.15, 0.06, 0.26, 1.0],
+            "outfit_trim": [0.24, 0.86, 0.96, 1.0], "hair": [0.09, 0.08, 0.15, 1.0],
+            "glow": [0.26, 0.94, 1.0, 1.0], "boots": [0.10, 0.06, 0.20, 1.0],
+            "weapon_col": [0.26, 0.90, 0.98, 1.0], "weapon_emissive": [0.16, 0.58, 0.80],
             "skirt_style": "dancer_ribbons", "hair_style": "twin_buns", "weapon_type": "chakrams", "pauldrons": False,
         },
         "lilith_alt": {
-            "skin": [0.90, 0.78, 0.84, 1.0], "outfit_main": [0.68, 0.12, 0.42, 1.0],
-            "outfit_trim": [0.95, 0.85, 0.92, 1.0], "hair": [0.18, 0.06, 0.22, 1.0],
-            "glow": [1.0, 0.35, 0.75, 1.0], "boots": [0.22, 0.06, 0.18, 1.0],
-            "weapon_col": [1.0, 0.42, 0.78, 1.0], "weapon_emissive": [0.65, 0.12, 0.45],
+            "skin": [0.91, 0.79, 0.85, 1.0], "outfit_main": [0.70, 0.12, 0.44, 1.0],
+            "outfit_trim": [0.96, 0.86, 0.94, 1.0], "hair": [0.18, 0.06, 0.24, 1.0],
+            "glow": [1.0, 0.38, 0.78, 1.0], "boots": [0.24, 0.06, 0.20, 1.0],
+            "weapon_col": [1.0, 0.44, 0.80, 1.0], "weapon_emissive": [0.68, 0.14, 0.48],
             "skirt_style": "dancer_ribbons", "hair_style": "twin_buns", "weapon_type": "chakrams", "pauldrons": False,
         },
     }
@@ -876,29 +899,28 @@ def main():
         create_female_heroine(cfg, os.path.join(OUT_ROOT, "characters", f"{name}.glb"))
 
     enemies = {
-        "ash_ghoul": {"scale": 0.95, "bulk": 0.9, "body": [0.32, 0.28, 0.30, 1.0], "armor": [0.18, 0.15, 0.17, 1.0], "glow": [0.9, 0.25, 0.2, 1.0], "weapon": [0.4, 0.35, 0.35, 1.0]},
-        "blood_acolyte": {"scale": 1.0, "bulk": 0.88, "body": [0.22, 0.08, 0.14, 1.0], "armor": [0.55, 0.08, 0.16, 1.0], "glow": [1.0, 0.2, 0.35, 1.0], "weapon": [0.85, 0.15, 0.25, 1.0], "horns": True},
-        "shadow_hound": {"scale": 0.82, "bulk": 1.15, "body": [0.10, 0.09, 0.14, 1.0], "armor": [0.22, 0.12, 0.32, 1.0], "glow": [0.65, 0.2, 1.0, 1.0], "weapon": [0.5, 0.2, 0.8, 1.0], "horns": True},
-        "iron_sentinel": {"scale": 1.15, "bulk": 1.25, "body": [0.25, 0.27, 0.32, 1.0], "armor": [0.55, 0.58, 0.65, 1.0], "glow": [0.3, 0.85, 1.0, 1.0], "weapon": [0.7, 0.72, 0.78, 1.0], "pauldrons": True},
-        "blight_archer": {"scale": 0.98, "bulk": 0.85, "body": [0.18, 0.26, 0.20, 1.0], "armor": [0.12, 0.18, 0.14, 1.0], "glow": [0.45, 0.95, 0.35, 1.0], "weapon": [0.35, 0.8, 0.3, 1.0]},
-        "void_wisp": {"scale": 0.90, "bulk": 0.75, "body": [0.18, 0.10, 0.35, 1.0], "armor": [0.35, 0.18, 0.65, 1.0], "glow": [0.45, 0.75, 1.0, 1.0], "weapon": [0.55, 0.8, 1.0, 1.0], "wings": True},
-        "crypt_brute": {"scale": 1.28, "bulk": 1.45, "body": [0.28, 0.22, 0.20, 1.0], "armor": [0.35, 0.28, 0.24, 1.0], "glow": [1.0, 0.45, 0.15, 1.0], "weapon": [0.5, 0.38, 0.32, 1.0], "pauldrons": True},
-        "dusk_assassin": {"scale": 1.0, "bulk": 0.85, "body": [0.12, 0.10, 0.16, 1.0], "armor": [0.24, 0.14, 0.30, 1.0], "glow": [0.95, 0.25, 0.65, 1.0], "weapon": [0.85, 0.25, 0.60, 1.0]},
-        # Elites (4)
-        "crimson_templar": {"scale": 1.32, "bulk": 1.30, "body": [0.22, 0.08, 0.10, 1.0], "armor": [0.75, 0.10, 0.16, 1.0], "glow": [1.0, 0.28, 0.22, 1.0], "weapon": [0.95, 0.25, 0.20, 1.0], "w_emissive": [0.5, 0.08, 0.08], "horns": True, "pauldrons": True},
-        "abyssal_matron": {"scale": 1.24, "bulk": 1.05, "body": [0.20, 0.08, 0.28, 1.0], "armor": [0.48, 0.12, 0.58, 1.0], "glow": [0.92, 0.30, 1.0, 1.0], "weapon": [0.85, 0.25, 0.95, 1.0], "w_emissive": [0.45, 0.1, 0.6], "wings": True},
-        "bone_executioner": {"scale": 1.35, "bulk": 1.35, "body": [0.72, 0.68, 0.62, 1.0], "armor": [0.18, 0.16, 0.20, 1.0], "glow": [0.35, 0.95, 0.75, 1.0], "weapon": [0.75, 0.75, 0.82, 1.0], "horns": True, "pauldrons": True},
-        "obsidian_golem": {"scale": 1.45, "bulk": 1.55, "body": [0.10, 0.09, 0.14, 1.0], "armor": [0.20, 0.18, 0.26, 1.0], "glow": [1.0, 0.42, 0.12, 1.0], "weapon": [0.95, 0.38, 0.10, 1.0], "w_emissive": [0.6, 0.18, 0.04], "pauldrons": True},
+        "ash_ghoul": {"scale": 0.96, "bulk": 0.90, "body": [0.34, 0.29, 0.31, 1.0], "armor": [0.18, 0.15, 0.18, 1.0], "glow": [0.95, 0.25, 0.2, 1.0], "weapon": [0.45, 0.38, 0.38, 1.0]},
+        "blood_acolyte": {"scale": 1.0, "bulk": 0.88, "body": [0.24, 0.08, 0.15, 1.0], "armor": [0.58, 0.08, 0.18, 1.0], "glow": [1.0, 0.22, 0.38, 1.0], "weapon": [0.88, 0.16, 0.28, 1.0], "horns": True},
+        "shadow_hound": {"scale": 0.84, "bulk": 1.15, "body": [0.10, 0.09, 0.15, 1.0], "armor": [0.24, 0.12, 0.35, 1.0], "glow": [0.68, 0.22, 1.0, 1.0], "weapon": [0.52, 0.22, 0.84, 1.0], "horns": True},
+        "iron_sentinel": {"scale": 1.15, "bulk": 1.25, "body": [0.26, 0.28, 0.34, 1.0], "armor": [0.58, 0.62, 0.68, 1.0], "glow": [0.32, 0.86, 1.0, 1.0], "weapon": [0.74, 0.76, 0.82, 1.0], "pauldrons": True},
+        "blight_archer": {"scale": 0.98, "bulk": 0.86, "body": [0.18, 0.28, 0.21, 1.0], "armor": [0.12, 0.20, 0.15, 1.0], "glow": [0.48, 0.96, 0.38, 1.0], "weapon": [0.38, 0.84, 0.32, 1.0]},
+        "void_wisp": {"scale": 0.92, "bulk": 0.78, "body": [0.18, 0.10, 0.36, 1.0], "armor": [0.38, 0.18, 0.68, 1.0], "glow": [0.46, 0.78, 1.0, 1.0], "weapon": [0.58, 0.82, 1.0, 1.0], "wings": True, "halo": True},
+        "crypt_brute": {"scale": 1.28, "bulk": 1.42, "body": [0.28, 0.22, 0.20, 1.0], "armor": [0.38, 0.30, 0.26, 1.0], "glow": [1.0, 0.45, 0.16, 1.0], "weapon": [0.54, 0.40, 0.34, 1.0], "pauldrons": True},
+        "dusk_assassin": {"scale": 1.0, "bulk": 0.85, "body": [0.12, 0.10, 0.18, 1.0], "armor": [0.26, 0.14, 0.32, 1.0], "glow": [0.96, 0.26, 0.68, 1.0], "weapon": [0.88, 0.26, 0.64, 1.0]},
+        "crimson_templar": {"scale": 1.32, "bulk": 1.28, "body": [0.22, 0.08, 0.10, 1.0], "armor": [0.78, 0.10, 0.18, 1.0], "glow": [1.0, 0.28, 0.22, 1.0], "weapon": [0.96, 0.26, 0.22, 1.0], "w_emissive": [0.5, 0.08, 0.08], "horns": True, "pauldrons": True},
+        "abyssal_matron": {"scale": 1.24, "bulk": 1.02, "body": [0.20, 0.08, 0.30, 1.0], "armor": [0.50, 0.12, 0.60, 1.0], "glow": [0.94, 0.32, 1.0, 1.0], "weapon": [0.88, 0.26, 0.96, 1.0], "w_emissive": [0.45, 0.1, 0.6], "wings": True, "halo": True},
+        "bone_executioner": {"scale": 1.35, "bulk": 1.32, "body": [0.76, 0.72, 0.66, 1.0], "armor": [0.18, 0.16, 0.22, 1.0], "glow": [0.36, 0.96, 0.76, 1.0], "weapon": [0.78, 0.78, 0.84, 1.0], "horns": True, "pauldrons": True},
+        "obsidian_golem": {"scale": 1.45, "bulk": 1.50, "body": [0.10, 0.09, 0.15, 1.0], "armor": [0.22, 0.20, 0.28, 1.0], "glow": [1.0, 0.44, 0.14, 1.0], "weapon": [0.96, 0.40, 0.12, 1.0], "w_emissive": [0.6, 0.18, 0.04], "pauldrons": True},
     }
     for name, cfg in enemies.items():
         create_enemy_or_boss(cfg, os.path.join(OUT_ROOT, "enemies", f"{name}.glb"))
 
     bosses = {
-        "boss_malakor": {"scale": 1.75, "bulk": 1.50, "body": [0.24, 0.09, 0.10, 1.0], "armor": [0.45, 0.12, 0.14, 1.0], "glow": [1.0, 0.18, 0.12, 1.0], "weapon": [0.95, 0.22, 0.15, 1.0], "w_emissive": [0.65, 0.08, 0.05], "horns": True, "pauldrons": True},
-        "boss_vaelora": {"scale": 1.58, "bulk": 1.05, "body": [0.85, 0.78, 0.88, 1.0], "armor": [0.72, 0.56, 0.24, 1.0], "glow": [0.95, 0.75, 0.28, 1.0], "weapon": [1.0, 0.82, 0.35, 1.0], "w_emissive": [0.6, 0.45, 0.1], "wings": True, "pauldrons": True},
-        "boss_morwen": {"scale": 1.62, "bulk": 1.15, "body": [0.16, 0.18, 0.22, 1.0], "armor": [0.26, 0.12, 0.34, 1.0], "glow": [0.45, 1.0, 0.55, 1.0], "weapon": [0.4, 0.95, 0.5, 1.0], "w_emissive": [0.15, 0.55, 0.2], "horns": True, "wings": True},
-        "boss_kaelthar": {"scale": 1.82, "bulk": 1.55, "body": [0.18, 0.22, 0.30, 1.0], "armor": [0.35, 0.42, 0.56, 1.0], "glow": [0.30, 0.85, 1.0, 1.0], "weapon": [0.45, 0.88, 1.0, 1.0], "w_emissive": [0.15, 0.5, 0.75], "horns": True, "pauldrons": True},
-        "boss_azrael": {"scale": 1.92, "bulk": 1.38, "body": [0.14, 0.06, 0.20, 1.0], "armor": [0.78, 0.12, 0.32, 1.0], "glow": [1.0, 0.22, 0.65, 1.0], "weapon": [1.0, 0.28, 0.72, 1.0], "w_emissive": [0.7, 0.1, 0.45], "horns": True, "wings": True, "pauldrons": True},
+        "boss_malakor": {"scale": 1.76, "bulk": 1.42, "body": [0.22, 0.08, 0.10, 1.0], "armor": [0.52, 0.10, 0.14, 1.0], "glow": [1.0, 0.20, 0.14, 1.0], "weapon": [0.96, 0.24, 0.16, 1.0], "w_emissive": [0.68, 0.10, 0.06], "horns": True, "pauldrons": True},
+        "boss_vaelora": {"scale": 1.58, "bulk": 1.00, "body": [0.88, 0.82, 0.90, 1.0], "armor": [0.76, 0.60, 0.24, 1.0], "glow": [1.0, 0.78, 0.28, 1.0], "weapon": [1.0, 0.84, 0.36, 1.0], "w_emissive": [0.62, 0.46, 0.12], "wings": True, "pauldrons": True, "halo": True},
+        "boss_morwen": {"scale": 1.62, "bulk": 1.08, "body": [0.14, 0.18, 0.22, 1.0], "armor": [0.28, 0.12, 0.38, 1.0], "glow": [0.46, 1.0, 0.56, 1.0], "weapon": [0.42, 0.96, 0.52, 1.0], "w_emissive": [0.18, 0.58, 0.22], "horns": True, "wings": True},
+        "boss_kaelthar": {"scale": 1.82, "bulk": 1.48, "body": [0.16, 0.22, 0.32, 1.0], "armor": [0.38, 0.45, 0.60, 1.0], "glow": [0.32, 0.88, 1.0, 1.0], "weapon": [0.48, 0.90, 1.0, 1.0], "w_emissive": [0.16, 0.52, 0.78], "horns": True, "pauldrons": True},
+        "boss_azrael": {"scale": 1.92, "bulk": 1.32, "body": [0.14, 0.06, 0.22, 1.0], "armor": [0.80, 0.12, 0.34, 1.0], "glow": [1.0, 0.24, 0.68, 1.0], "weapon": [1.0, 0.30, 0.74, 1.0], "w_emissive": [0.72, 0.12, 0.48], "horns": True, "wings": True, "pauldrons": True, "halo": True},
     }
     for name, cfg in bosses.items():
         create_enemy_or_boss(cfg, os.path.join(OUT_ROOT, "bosses", f"{name}.glb"))
@@ -906,11 +928,12 @@ def main():
     props = [
         "arch_gothic", "pillar_ruined", "obelisk_rune", "tree_haunted",
         "brazier_flame", "crystal_void", "chest_ornate", "shrine_healing",
+        "pedestal_stage", "house_ruined", "throne_obsidian",
     ]
     for p in props:
         create_prop(p, os.path.join(OUT_ROOT, "environments", f"{p}.glb"))
 
-    print(f"Generated {len(heroines)} heroine models, {len(enemies)} enemy models, {len(bosses)} boss models, and {len(props)} environment props.")
+    print(f"Generated upgraded {len(heroines)} heroine models, {len(enemies)} enemy models, {len(bosses)} boss models, and {len(props)} environment props.")
 
 
 if __name__ == "__main__":

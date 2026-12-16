@@ -43,6 +43,16 @@ func deactivate() -> void:
 	hit_targets.clear()
 
 
+func _same_team(a: Node, b: Node) -> bool:
+	if a == null or b == null:
+		return false
+	if a.is_in_group("player") and b.is_in_group("player"):
+		return true
+	if a.is_in_group("enemies") and b.is_in_group("enemies"):
+		return true
+	return false
+
+
 func _on_area_entered(area: Area3D) -> void:
 	if not monitoring or current_damage == null:
 		return
@@ -50,6 +60,8 @@ func _on_area_entered(area: Area3D) -> void:
 		return
 	var hb := area as Hurtbox
 	if hb.owner_actor == null or hb.owner_actor == current_damage.attacker:
+		return
+	if _same_team(current_damage.attacker, hb.owner_actor):
 		return
 	if hb.owner_actor in hit_targets:
 		return

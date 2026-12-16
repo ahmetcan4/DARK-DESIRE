@@ -185,9 +185,9 @@ func xp_needed_for_level(lvl: int) -> int:
 
 
 func add_item(item_id: String, qty: int = 1) -> void:
-	if item_id == "" or not DataRegistry.items.has(item_id):
+	if item_id == "" or qty <= 0 or not DataRegistry.items.has(item_id):
 		return
-	inventory[item_id] = int(inventory.get(item_id, 0)) + qty
+	inventory[item_id] = maxi(1, int(inventory.get(item_id, 0)) + qty)
 	if item_id == "con_crimson_elixir":
 		potions = int(inventory[item_id])
 
@@ -195,12 +195,18 @@ func add_item(item_id: String, qty: int = 1) -> void:
 func consume_item(item_id: String) -> bool:
 	if int(inventory.get(item_id, 0)) <= 0:
 		return false
-	inventory[item_id] = int(inventory[item_id]) - 1
-	if int(inventory[item_id]) <= 0:
+	var remaining: int = int(inventory[item_id]) - 1
+	if remaining <= 0:
 		inventory.erase(item_id)
+	else:
+		inventory[item_id] = remaining
 	if item_id == "con_crimson_elixir":
 		potions = int(inventory.get("con_crimson_elixir", 0))
 	return true
+
+
+func add_gold(amount: int) -> void:
+	gold = maxi(0, gold + amount)
 
 
 func equip_item(item_id: String, cid: String = "") -> bool:
@@ -224,7 +230,7 @@ func upgrade_weapon(cid: String = "") -> bool:
 	var cost_gold := int(st["weapon_tier"]) * 120
 	if gold < cost_gold or int(inventory.get("mat_eclipse_ore", 0)) < 1:
 		return false
-	gold -= cost_gold
+	gold = maxi(0, gold - cost_gold)
 	consume_item("mat_eclipse_ore")
 	st["weapon_tier"] = int(st["weapon_tier"]) + 1
 	GameEvents.character_stats_updated.emit(cid)
@@ -343,12 +349,17 @@ func deserialize_state(data: Dictionary) -> bool:
 		return false
 	active_character_id = String(data.get("active_character_id", "kaelen"))
 	current_area_id = String(data.get("current_area_id", "hub"))
-	gold = int(data.get("gold", 250))
-	potions = int(data.get("potions", 3))
-	ng_plus_cycle = int(data.get("ng_plus_cycle", 0))
-	playtime_seconds = float(data.get("playtime_seconds", 0.0))
+	gold = maxi(0, int(data.get("gold", 250)))
+	ng_plus_cycle = maxi(0, int(data.get("ng_plus_cycle", 0)))
+	playtime_seconds = maxf(0.0, float(data.get("playtime_seconds", 0.0)))
 	roster = data.get("roster", {}).duplicate(true)
-	inventory = data.get("inventory", {}).duplicate(true)
+	var raw_inv: Dictionary = data.get("inventory", {}).duplicate(true)
+	inventory = {}
+	for k in raw_inv.keys():
+		var q: int = int(raw_inv[k])
+		if q > 0 and DataRegistry.items.has(k):
+			inventory[k] = q
+	potions = int(inventory.get("con_crimson_elixir", 0))
 	quest_states = data.get("quest_states", {}).duplicate(true)
 	unlocked_areas = data.get("unlocked_areas", ["hub", "dark_city"]).duplicate()
 	defeated_bosses = data.get("defeated_bosses", []).duplicate()

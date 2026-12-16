@@ -23,6 +23,7 @@ var parry_window_timer: float = 0.0
 var counter_empowered_timer: float = 0.0
 var dead: bool = false
 
+var air_combo_count: int = 0
 var special_cooldowns: Array[float] = [0.0, 0.0, 0.0]
 var ultimate_cooldown: float = 0.0
 var dodge_dir: Vector3 = Vector3.FORWARD
@@ -40,6 +41,8 @@ var anim_player: AnimationPlayer = null
 func _ready() -> void:
 	add_to_group("player")
 	hurtbox.owner_actor = self
+	if hitbox:
+		hitbox.hit_landed.connect(_on_hitbox_landed)
 	GameEvents.active_character_changed.connect(_on_character_changed)
 	GameEvents.character_stats_updated.connect(_on_stats_updated)
 	interact_sensor.area_entered.connect(_on_interact_entered)
@@ -179,7 +182,9 @@ func _physics_process(delta: float) -> void:
 		stamina = minf(max_stamina, stamina + 24.0 * delta)
 	_emit_vitals()
 
-	if not is_on_floor():
+	if is_on_floor():
+		air_combo_count = 0
+	else:
 		velocity.y -= GRAVITY * delta
 
 	if Input.is_action_just_pressed("jump") and is_on_floor() and dodge_timer <= 0.0:
@@ -266,31 +271,38 @@ func perform_light_attack() -> void:
 	var accent: Color = cdef["accent_color"]
 
 	if in_air:
-		velocity.y = maxf(velocity.y, 4.2)
-		attack_lock_timer = 0.28
-		_play_anim("Attack1", true)
-		_spawn_melee_strike(float(stats["atk"]) * 0.95, 18.0, 2.0, false, accent, 0.0)
+		if air_combo_count >= 3:
+			return
+		air_combo_count += 1
+		velocity.y = 4.6
+		attack_lock_timer = 0.26
+		_play_anim("Attack%d" % ((air_combo_count % 2) + 1), true)
+		_spawn_melee_strike(float(stats["atk"]) * 1.05, 20.0, 1.5, false, accent, 5.2)
 		AudioManager.play_sfx("slash_light")
 		return
 
 	combo_step = (combo_step % 3) + 1
 	combo_reset_timer = 0.95
-	attack_lock_timer = 0.26 if combo_step < 3 else 0.36
-	var mult: float = [0.0, 1.0, 1.2, 1.55][combo_step]
+	attack_lock_timer = 0.24 if combo_step < 3 else 0.34
+	var mult: float = [0.0, 1.0, 1.22, 1.60][combo_step]
 	if counter_empowered_timer > 0.0:
-		mult *= 1.6
+		mult *= 1.65
 		counter_empowered_timer = 0.0
 
 	_face_target_or_forward()
-	var lunge := Vector3(sin(model_pivot.rotation.y), 0.0, cos(model_pivot.rotation.y)) * (6.5 if combo_step == 3 else 4.2)
+	var lunge_spd := 7.8 if GameState.active_character_id == "seraphina" else (6.5 if combo_step == 3 else 4.4)
+	var lunge := Vector3(sin(model_pivot.rotation.y), 0.0, cos(model_pivot.rotation.y)) * lunge_spd
 	velocity.x = lunge.x
 	velocity.z = lunge.z
 
 	_play_anim("Attack%d" % combo_step, true)
 	if GameState.active_character_id == "isolde":
 		_fire_arcane_bolt(float(stats["atk"]) * mult, accent)
+	elif GameState.active_character_id == "lilith" and combo_step == 3:
+		_fire_arcane_bolt(float(stats["atk"]) * mult * 0.85, accent, 22.0, true)
+		_spawn_melee_strike(float(stats["atk"]) * mult * 0.65, 18.0, 3.0, true, accent, 0.0)
 	else:
-		_spawn_melee_strike(float(stats["atk"]) * mult, 16.0 * mult, 3.0 if combo_step == 3 else 1.5, combo_step == 3, accent, 0.0)
+		_spawn_melee_strike(float(stats["atk"]) * mult, 18.0 * mult, 3.2 if combo_step == 3 else 1.5, combo_step == 3, accent, 0.0)
 	AudioManager.play_sfx("slash_light")
 
 
@@ -305,24 +317,36 @@ func perform_heavy_attack() -> void:
 
 	if not is_on_floor():
 		# Air Slam Finisher
-		velocity.y = -18.0
-		attack_lock_timer = 0.42
+		velocity.y = -20.0
+		attack_lock_timer = 0.40
 		_play_anim("HeavyAttack", true)
-		_spawn_melee_strike(float(stats["atk"]) * 1.9, 45.0, 6.0, true, accent, 0.0)
+		_spawn_melee_strike(float(stats["atk"]) * 1.95, 50.0, 6.5, true, accent, -4.0)
 		AudioManager.play_sfx("slash_heavy")
 		return
 
-	# Ground Launcher / Heavy Cleave
-	attack_lock_timer = 0.46
-	var lunge := Vector3(sin(model_pivot.rotation.y), 0.0, cos(model_pivot.rotation.y)) * 6.0
+	# Branching Combo Launcher (L -> H or L -> L -> H) vs Heavy Ground Cleave
+	var is_launcher := combo_step >= 1
+	attack_lock_timer = 0.44
+	var lunge := Vector3(sin(model_pivot.rotation.y), 0.0, cos(model_pivot.rotation.y)) * 6.2
 	velocity.x = lunge.x
 	velocity.z = lunge.z
 	_play_anim("HeavyAttack", true)
-	var launch := 7.5 if combo_step >= 1 else 3.0
-	_spawn_melee_strike(float(stats["atk"]) * 1.85, 42.0, 5.5, true, accent, launch)
+	var launch := 8.8 if is_launcher else 2.5
+	var stag := 52.0 if GameState.active_character_id == "freya" else 44.0
+	if GameState.active_character_id == "isolde":
+		_spawn_aoe_strike(float(stats["atk"]) * 1.85, stag, 4.6, accent, 0.0)
+	else:
+		_spawn_melee_strike(float(stats["atk"]) * (2.05 if is_launcher else 1.85), stag, 5.8, true, accent, launch)
 	AudioManager.play_sfx("slash_heavy")
 	combo_step = 0
 	_emit_vitals()
+
+
+func _on_hitbox_landed(_hb: Area3D, info: DamageInfo) -> void:
+	if camera_rig:
+		camera_rig.add_shake(0.26 if info.is_heavy else 0.12)
+		if info.is_heavy or info.is_crit:
+			camera_rig.trigger_hitstop(0.038)
 
 
 func perform_special(slot: int) -> void:

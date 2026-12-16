@@ -21,6 +21,7 @@ var boss_stag_bar: ProgressBar
 var tab_panel: PanelContainer
 var tab_content: VBoxContainer
 var pause_panel: PanelContainer
+var save_load_panel: PanelContainer
 var dialogue_panel: PanelContainer
 var gameover_panel: PanelContainer
 var victory_panel: PanelContainer
@@ -81,6 +82,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		if dialogue_panel.visible:
 			dialogue_panel.visible = false
 			_set_gameplay_mouse(true)
+		elif save_load_panel and save_load_panel.visible:
+			save_load_panel.visible = false
 		elif tab_panel.visible:
 			_toggle_tab_menu()
 		else:
@@ -414,11 +417,24 @@ func _render_tab_content() -> void:
 		tab_content.add_child(outfit_b)
 
 		var upg_b := Button.new()
-		upg_b.text = "%s Weapon (Tier %d -> %d | 1 Bloodstone + %d Shards)" % [
-			LocalizationManager.t("UPGRADE"), int(cst["weapon_tier"]), int(cst["weapon_tier"]) + 1, int(cst["weapon_tier"]) * 120
+		var need_ore: int = int(GameState.inventory.get("mat_eclipse_ore", 0))
+		var cost_g: int = int(cst["weapon_tier"]) * 120
+		upg_b.text = "%s Weapon (Tier %d -> %d | 1 Bloodstone [%d] + %d Shards)" % [
+			LocalizationManager.t("UPGRADE"), int(cst["weapon_tier"]), int(cst["weapon_tier"]) + 1, need_ore, cost_g
 		]
 		upg_b.pressed.connect(func():
-			GameState.upgrade_weapon(cid)
+			if GameState.upgrade_weapon(cid):
+				GameEvents.notification_pushed.emit(
+					LocalizationManager.t("UPGRADE"),
+					"Weapon upgraded to Tier +%d!" % int(GameState.get_char_state(cid)["weapon_tier"]),
+					Color(1.0, 0.85, 0.35)
+				)
+			else:
+				GameEvents.notification_pushed.emit(
+					LocalizationManager.t("UPGRADE"),
+					"Need 1 Eclipse Bloodstone & %d Blood Shards." % cost_g,
+					Color(1.0, 0.35, 0.35)
+				)
 			_render_tab_content()
 		)
 		tab_content.add_child(upg_b)
@@ -426,19 +442,37 @@ func _render_tab_content() -> void:
 	elif current_tab == 1: # Inventory & Equipment
 		for item_id in GameState.inventory.keys():
 			var qty := int(GameState.inventory[item_id])
+			if qty <= 0:
+				continue
 			var it: Dictionary = DataRegistry.items.get(item_id, {})
 			var row := HBoxContainer.new()
+			row.add_theme_constant_override("separation", 10)
 			tab_content.add_child(row)
 			var il := Label.new()
 			il.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			il.text = "[%s] %s (x%d) — ATK+%d DEF+%d HP+%d" % [
+			il.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			var itype: String = String(it.get("type", ""))
+			var delta_txt := ""
+			if itype in ["weapon", "armor", "accessory"]:
+				var eq_id: String = String(cst.get(itype, ""))
+				if eq_id == item_id:
+					delta_txt = "  [Currently Equipped]"
+				elif eq_id != "" and DataRegistry.items.has(eq_id):
+					var eq_it: Dictionary = DataRegistry.items[eq_id]
+					var datk: int = int(it.get("atk", 0)) - int(eq_it.get("atk", 0))
+					var ddef: int = int(it.get("def", 0)) - int(eq_it.get("def", 0))
+					var dhp: int = int(it.get("hp", 0)) - int(eq_it.get("hp", 0))
+					delta_txt = "  (Delta: %+d ATK, %+d DEF, %+d HP)" % [datk, ddef, dhp]
+				else:
+					delta_txt = "  (Delta: +%d ATK, +%d DEF, +%d HP)" % [int(it.get("atk", 0)), int(it.get("def", 0)), int(it.get("hp", 0))]
+			il.text = "[%s] %s (x%d) — ATK+%d DEF+%d HP+%d%s" % [
 				String(it.get("rarity", "")), LocalizationManager.pick(it, "name"), qty,
-				int(it.get("atk", 0)), int(it.get("def", 0)), int(it.get("hp", 0))
+				int(it.get("atk", 0)), int(it.get("def", 0)), int(it.get("hp", 0)), delta_txt
 			]
 			row.add_child(il)
-			if it.get("type") in ["weapon", "armor", "accessory"]:
+			if itype in ["weapon", "armor", "accessory"]:
 				var eq_btn := Button.new()
-				var equipped: bool = (cst.get(it["type"]) == item_id)
+				var equipped: bool = (cst.get(itype) == item_id)
 				eq_btn.text = "Equipped" if equipped else LocalizationManager.t("EQUIP")
 				eq_btn.disabled = equipped
 				eq_btn.pressed.connect(func():
@@ -446,13 +480,18 @@ func _render_tab_content() -> void:
 					_render_tab_content()
 				)
 				row.add_child(eq_btn)
-			elif item_id == "con_crimson_elixir":
+			elif item_id == "con_crimson_elixir" or item_id == "con_eclipse_draught":
 				var use_btn := Button.new()
 				use_btn.text = LocalizationManager.t("USE")
 				use_btn.pressed.connect(func():
 					var p := get_tree().get_first_node_in_group("player") as PlayerController
 					if p:
-						p.use_healing_potion()
+						if item_id == "con_crimson_elixir":
+							p.use_healing_potion()
+						elif GameState.consume_item("con_eclipse_draught"):
+							p.hp = minf(p.max_hp, p.hp + 140.0)
+							p.energy = minf(p.max_energy, p.energy + 50.0)
+							p._emit_vitals()
 					_render_tab_content()
 				)
 				row.add_child(use_btn)
@@ -528,6 +567,11 @@ func _render_tab_content() -> void:
 			gb.pressed.connect(func():
 				if GameState.consume_item("mat_crimson_rose"):
 					GameState.increase_affinity(h_id, 25)
+					GameEvents.notification_pushed.emit(
+						LocalizationManager.pick(cdef, "name"),
+						"Gifted Crimson Rose (+25 Affinity)!",
+						Color(1.0, 0.55, 0.78)
+					)
 					_render_tab_content()
 			)
 			row.add_child(gb)
@@ -537,10 +581,10 @@ func _build_pause_menu() -> void:
 	pause_panel = PanelContainer.new()
 	pause_panel.visible = false
 	pause_panel.set_anchors_preset(Control.PRESET_CENTER)
-	pause_panel.offset_left = -220
-	pause_panel.offset_top = -240
-	pause_panel.offset_right = 220
-	pause_panel.offset_bottom = 240
+	pause_panel.offset_left = -240
+	pause_panel.offset_top = -260
+	pause_panel.offset_right = 240
+	pause_panel.offset_bottom = 260
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.07, 0.03, 0.11, 0.96)
 	sb.border_color = Color(0.92, 0.22, 0.42)
@@ -560,12 +604,22 @@ func _build_pause_menu() -> void:
 	t.add_theme_font_size_override("font_size", 28)
 	vb.add_child(t)
 
-	for label_key in ["RESUME", "SAVE_GAME", "RETURN_HUB", "SETTINGS", "MAIN_MENU"]:
+	for label_key in ["RESUME", "SAVE_GAME", "LOAD_GAME", "RETURN_HUB", "SETTINGS", "MAIN_MENU"]:
 		var b := Button.new()
 		b.custom_minimum_size = Vector2(0, 42)
 		b.text = LocalizationManager.t(label_key)
 		b.pressed.connect(func(): _on_pause_action(label_key))
 		vb.add_child(b)
+
+	save_load_panel = PanelContainer.new()
+	save_load_panel.visible = false
+	save_load_panel.set_anchors_preset(Control.PRESET_CENTER)
+	save_load_panel.offset_left = -310
+	save_load_panel.offset_top = -220
+	save_load_panel.offset_right = 310
+	save_load_panel.offset_bottom = 220
+	save_load_panel.add_theme_stylebox_override("panel", sb)
+	add_child(save_load_panel)
 
 	settings_panel = SETTINGS_SCENE.instantiate()
 	settings_panel.visible = false
@@ -574,8 +628,57 @@ func _build_pause_menu() -> void:
 
 func _toggle_pause() -> void:
 	pause_panel.visible = not pause_panel.visible
+	if not pause_panel.visible and save_load_panel:
+		save_load_panel.visible = false
 	get_tree().paused = pause_panel.visible
 	_set_gameplay_mouse(not pause_panel.visible)
+
+
+func _open_save_load_slots(is_save: bool) -> void:
+	for c in save_load_panel.get_children():
+		c.queue_free()
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 10)
+	save_load_panel.add_child(vb)
+
+	var hdr := Label.new()
+	hdr.text = LocalizationManager.t("SAVE_GAME" if is_save else "LOAD_GAME")
+	hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hdr.add_theme_font_size_override("font_size", 24)
+	vb.add_child(hdr)
+
+	var target_slots: Array = ["slot_1", "slot_2", "slot_3"] if is_save else SaveManager.SLOTS
+	for s in target_slots:
+		var sum := SaveManager.get_slot_summary(s)
+		var b := Button.new()
+		b.custom_minimum_size = Vector2(0, 44)
+		var slot_title := String(s).to_upper()
+		if sum.is_empty():
+			b.text = "%s — %s" % [slot_title, LocalizationManager.t("SLOT_EMPTY")]
+			b.disabled = not is_save
+		else:
+			var cname := LocalizationManager.pick(DataRegistry.characters.get(sum["char_id"], {}), "name")
+			b.text = "%s — %s Lv.%d (%s)" % [slot_title, cname, int(sum["level"]), String(sum["area_id"])]
+		b.pressed.connect(func():
+			AudioManager.play_sfx("ui_click")
+			if is_save:
+				SaveManager.save_game(s)
+				_open_save_load_slots(true)
+			elif SaveManager.load_game(s):
+				save_load_panel.visible = false
+				pause_panel.visible = false
+				get_tree().paused = false
+				_set_gameplay_mouse(true)
+				get_tree().change_scene_to_file("res://scenes/levels/WorldArea.tscn")
+		)
+		vb.add_child(b)
+
+	var close_b := Button.new()
+	close_b.custom_minimum_size = Vector2(0, 40)
+	close_b.text = LocalizationManager.t("CLOSE")
+	close_b.pressed.connect(func(): save_load_panel.visible = false)
+	vb.add_child(close_b)
+	save_load_panel.visible = true
 
 
 func _on_pause_action(key: String) -> void:
@@ -583,7 +686,9 @@ func _on_pause_action(key: String) -> void:
 	if key == "RESUME":
 		_toggle_pause()
 	elif key == "SAVE_GAME":
-		SaveManager.save_game("slot_1")
+		_open_save_load_slots(true)
+	elif key == "LOAD_GAME":
+		_open_save_load_slots(false)
 	elif key == "RETURN_HUB":
 		_toggle_pause()
 		GameEvents.area_change_requested.emit("hub", "default")

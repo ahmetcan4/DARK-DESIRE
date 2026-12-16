@@ -65,12 +65,13 @@ func load_game(slot_name: String = "slot_1") -> bool:
 	if f == null:
 		GameEvents.load_completed.emit(slot_name, false)
 		return false
-	var parsed = JSON.parse_string(f.get_as_text())
+	var json := JSON.new()
+	var err := json.parse(f.get_as_text())
 	f.close()
-	if typeof(parsed) != TYPE_DICTIONARY:
+	if err != OK or typeof(json.data) != TYPE_DICTIONARY:
 		GameEvents.load_completed.emit(slot_name, false)
 		return false
-	var ok := GameState.deserialize_state(parsed)
+	var ok := GameState.deserialize_state(json.data)
 	GameEvents.load_completed.emit(slot_name, ok)
 	if ok:
 		GameEvents.notification_pushed.emit(
@@ -88,10 +89,12 @@ func get_slot_summary(slot_name: String) -> Dictionary:
 	var f := FileAccess.open(path, FileAccess.READ)
 	if f == null:
 		return {}
-	var parsed = JSON.parse_string(f.get_as_text())
+	var json := JSON.new()
+	var err := json.parse(f.get_as_text())
 	f.close()
-	if typeof(parsed) != TYPE_DICTIONARY:
+	if err != OK or typeof(json.data) != TYPE_DICTIONARY:
 		return {}
+	var parsed: Dictionary = json.data
 	var cid := String(parsed.get("active_character_id", "kaelen"))
 	var roster: Dictionary = parsed.get("roster", {})
 	var cstate: Dictionary = roster.get(cid, {})

@@ -7,10 +7,11 @@ var lifetime: float = 2.5
 var damage_info: DamageInfo = null
 var color: Color = Color(0.4, 0.85, 1.0)
 var hit_mask: int = 16
+var spawn_pos: Vector3 = Vector3.ZERO
 
 
 func setup(pos: Vector3, dir: Vector3, info: DamageInfo, col: Color, spd: float = 18.0, mask_bits: int = 32) -> void:
-	global_position = pos
+	spawn_pos = pos
 	direction = dir.normalized()
 	damage_info = info
 	color = col
@@ -19,6 +20,7 @@ func setup(pos: Vector3, dir: Vector3, info: DamageInfo, col: Color, spd: float 
 
 
 func _ready() -> void:
+	global_position = spawn_pos
 	collision_layer = 0
 	collision_mask = hit_mask
 	monitoring = true
@@ -57,6 +59,9 @@ func _on_area_entered(area: Area3D) -> void:
 	if area is Hurtbox:
 		var hb := area as Hurtbox
 		if hb.owner_actor and damage_info and hb.owner_actor != damage_info.attacker:
+			var att := damage_info.attacker
+			if att and ((att.is_in_group("player") and hb.owner_actor.is_in_group("player")) or (att.is_in_group("enemies") and hb.owner_actor.is_in_group("enemies"))):
+				return
 			damage_info.hit_pos = global_position
 			hb.take_hit(damage_info)
 			queue_free()

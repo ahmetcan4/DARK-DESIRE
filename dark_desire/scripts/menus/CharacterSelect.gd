@@ -48,12 +48,30 @@ func _build_3d_stage() -> void:
 	var light := DirectionalLight3D.new()
 	light.rotation_degrees = Vector3(-30, 30, 0)
 	light.light_energy = 1.75
+	light.light_color = Color(1.0, 0.88, 0.92)
 	vp.add_child(light)
 
+	var rim := DirectionalLight3D.new()
+	rim.rotation_degrees = Vector3(-22, -145, 0)
+	rim.light_energy = 1.4
+	rim.light_color = Color(0.95, 0.30, 0.65)
+	vp.add_child(rim)
+
+	var stage_fill := OmniLight3D.new()
+	stage_fill.position = Vector3(0.8, 1.6, 1.8)
+	stage_fill.omni_range = 6.5
+	stage_fill.light_energy = 0.9
+	stage_fill.light_color = Color(0.75, 0.55, 1.0)
+	vp.add_child(stage_fill)
+
 	var cam := Camera3D.new()
-	cam.position = Vector3(0.0, 1.30, 2.85)
+	cam.position = Vector3(0.0, 1.25, 2.85)
 	vp.add_child(cam)
-	cam.look_at(Vector3(0.0, 1.02, 0.0))
+	cam.look_at(Vector3(0.0, 0.94, 0.0))
+
+	if ResourceLoader.exists("res://assets/environments/pedestal_stage.glb"):
+		var ped := (load("res://assets/environments/pedestal_stage.glb") as PackedScene).instantiate()
+		vp.add_child(ped)
 
 	preview_pivot = Node3D.new()
 	vp.add_child(preview_pivot)
