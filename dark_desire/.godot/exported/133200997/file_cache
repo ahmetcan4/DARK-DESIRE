@@ -1,0 +1,8 @@
+res://scenes/bosses/Boss.tscn::4ae5fbf7383ab54959c1c459dd53ea0f::1797422129::res://.godot/exported/133200997/export-76e3b725f91fb311ce61e9b8f0fc35b9-Boss.scn
+res://scenes/enemies/Enemy.tscn::7bd303019dbbabc8762b87312c85b734::1797422124::res://.godot/exported/133200997/export-4e02a9178b227c31ea8f73d0d07b59b4-Enemy.scn
+res://scenes/levels/WorldArea.tscn::3e48a4cbecae4eb16f49aefe73b03068::1797422146::res://.godot/exported/133200997/export-6c808589aa1d534a7237d68f3fad10ec-WorldArea.scn
+res://scenes/menus/CharacterSelect.tscn::433b2ddaad34b22a6209bc82f8ac4063::1797422205::res://.godot/exported/133200997/export-83571bff86785633d3e5faf60f2cfd94-CharacterSelect.scn
+res://scenes/menus/MainMenu.tscn::9e3bad89bfcbe7625fe194430b8b6c1d::1797422176::res://.godot/exported/133200997/export-4965b276fb8afe810f67c797e8d6e683-MainMenu.scn
+res://scenes/player/Player.tscn::b9b653e0812af84d6b3d498aa87afe4a::1797422084::res://.godot/exported/133200997/export-a4e9bb150591131ae307f440fab940ce-Player.scn
+res://scenes/ui/GameHUD.tscn::b31318d75b331c09cacd9b2993e37df2::1797422206::res://.godot/exported/133200997/export-c8efd9efb246c5406234fc49ce0a502f-GameHUD.scn
+res://scenes/ui/SettingsPanel.tscn::b2dce2ff72b4b82ef327218489247409::1797422168::res://.godot/exported/133200997/export-759f63b311c9f2308a3894ec8fd6f3fb-SettingsPanel.scn
